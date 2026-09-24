@@ -1,0 +1,66 @@
+# --- Секреты и локальная конфигурация ---
+.env
+.env.*
+!.env.example
+.pgpass
+*.pem
+*.key
+
+# --- Логи ---
+*.log
+logs/
+
+# --- Виртуальные окружения ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- Python: байткод и кэши ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# --- Сборка / упаковка ---
+build/
+dist/
+develop-eggs/
+eggs/
+.eggs/
+sdist/
+wheels/
+*.egg-info/
+*.egg
+MANIFEST
+pip-wheel-metadata/
+
+# --- Тесты и покрытие ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+
+# --- Линтеры / типизация ---
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.dmypy.json
+dmypy.json
+
+# --- IDE / ОС ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- Локальные дампы пакетов ---
+dumps/
+*.pcap

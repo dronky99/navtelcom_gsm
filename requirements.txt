@@ -1,0 +1,4 @@
+# Python >= 3.9 (Debian 11 system python)
+asyncpg>=0.29,<0.31
+python-dotenv>=1.0,<2
+pydantic>=2.7,<3
