@@ -1,73 +1,93 @@
 # navtelecom
 
-Приёмник и отправитель пакетов для GPS/ГЛОНАСС-терминалов **Navtelecom SMART S-2435**.
-Сервис принимает пакеты по TCP и UDP, сохраняет их без изменений в PostgreSQL,
-разбирает телеметрию и отправляет терминалу ответы и команды.
+Приёмник пакетов для GPS/ГЛОНАСС-терминалов **Navtelecom SMART S-2435** по протоколу **NTCB/FLEX**
+(FLEX 1.0–3.0). Принимает данные по TCP и сохраняет в PostgreSQL сырые пакеты вместе с разобранной
+телеметрией. Каждый пакет подтверждается терминалу только после записи в БД.
 
-> Статус: каркас проекта. Логика протокола, транспорт и хранилище ещё не реализованы.
+- Протокол: [docs/protocol.md](docs/protocol.md)
+- Архитектура: [docs/architecture.md](docs/architecture.md)
+
+## Что умеет
+
+- Handshake (`*>S`), согласование FLEX (`*>FLEX`, версии 1.0–3.0, любая маска полей).
+- Пакеты `~A`, `~T`, `~C` (основные записи, все 255 полей FLEX 3.0) и `~E`, `~X` (доп. записи FLEX 2.0).
+- Пинг `0x7F`, ресинхронизация после мусора или неверной CRC, дедупликация повторов из чёрного ящика.
+- Справочники: 687 кодов событий и 729 псевдонимов пользовательских параметров.
+- Журнал всех пакетов (вход и выход) в `raw_packets`.
+- UDP принимается и только журналируется. Отправка команд терминалу (`handlers/outgoing.py`) — заготовка на следующий этап.
 
 ## Стек
 
-- Python 3.9+ и `asyncio`
-- [asyncpg](https://github.com/MagicStack/asyncpg): асинхронный драйвер PostgreSQL
-- [pydantic](https://docs.pydantic.dev/) v2: модели и валидация
-- [python-dotenv](https://github.com/theskumar/python-dotenv): конфигурация из `.env`
-- PostgreSQL 13
-- systemd для запуска в production
+- Python 3.9+, `asyncio`
+- [asyncpg](https://github.com/MagicStack/asyncpg), [pydantic](https://docs.pydantic.dev/) v2, [python-dotenv](https://github.com/theskumar/python-dotenv)
+- PostgreSQL 13+
+- systemd
 
 ## Структура
 
 ```
 src/navtelecom/
-  config.py        настройки из окружения / .env
-  db.py            пул подключений asyncpg
-  models.py        pydantic-модели
-  protocol/        разбор и сборка пакетов (parser, builder, constants)
-  transport/       TCP- и UDP-серверы на asyncio
-  handlers/        обработка входящих пакетов, формирование исходящих
-  storage/         запись в БД: сырые пакеты, устройства, телеметрия
-  main.py          точка входа
-tests/             тесты; tests/fixtures/ — дампы реальных пакетов
-migrations/        миграции БД
-deploy/            unit-файл systemd и скрипт установки
-docs/              описание протокола и архитектуры
-scripts/           вспомогательные скрипты
-schema.sql         начальная схема БД
+  config.py            настройки из .env
+  db.py                пул asyncpg; `python -m navtelecom.db migrate`
+  models.py            запись FLEX -> строка telemetry (единицы, координаты)
+  protocol/            checksum, constants, parser, builder, records, fields_table (255 полей)
+  transport/           tcp_server (основной), udp_server (журнал)
+  handlers/            incoming (сессия терминала), outgoing (реестр подключений, команды)
+  storage/             raw_packets, devices, telemetry
+  main.py              точка входа
+tests/                 unittest на примерах из протокола
+scripts/               эмулятор терминала, генераторы таблиц, run_dev.sh
+migrations/            справочники (коды событий, пользовательские параметры)
+deploy/                systemd unit, install.sh
+vendor/                таблицы Navtelecom (xlsx), по которым сгенерирован код
+schema.sql             схема БД (идемпотентная)
 ```
 
 ## Запуск для разработки
 
 ```bash
-git clone https://github.com/dronky99/navtelcom_gsm.git navtelecom
-cd navtelecom
-
-python3 -m venv .venv
-. .venv/bin/activate
+python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env                              # заполните DB_DSN и LISTEN_HOST
 
-cp .env.example .env        # заполните DB_DSN и LISTEN_HOST
+PYTHONPATH=src python -m unittest discover -s tests -v
+PYTHONPATH=src python -m navtelecom.db migrate    # схема + справочники
+./scripts/run_dev.sh                              # приёмник в консоли
 
-psql -h localhost -U navt -d navtelecom -f schema.sql
-
-PYTHONPATH=src python -m navtelecom.main
+# в другом терминале — эмуляция сеанса терминала
+PYTHONPATH=src python scripts/emulate_terminal.py 127.0.0.1 5600
 ```
-
-Порт по умолчанию — **5600** (TCP и UDP), меняется через `LISTEN_PORT_TCP` и `LISTEN_PORT_UDP`.
 
 ## Развёртывание
 
-План, скрипты пока не написаны:
+```bash
+cd /home/deploy/navtelecom
+./deploy/install.sh     # venv, зависимости, тесты, миграции, systemd (navtelecom.service)
+```
 
-1. Установить PostgreSQL, создать БД и пользователя, применить `schema.sql`.
-2. Клонировать репозиторий в `/home/deploy/navtelecom`, создать `.venv` и установить зависимости.
-3. Создать `.env` с реальными значениями и правами `600`.
-4. Установить `deploy/navtelecom.service` в `/etc/systemd/system/`, затем выполнить
-   `systemctl daemon-reload && systemctl enable --now navtelecom`.
-5. Открыть порт 5600 (TCP и UDP) в firewall.
+Затем:
 
-Шаги 2–4 автоматизирует `deploy/install.sh`.
+- откройте порт 5600/TCP в firewall и у хостинга;
+- в терминале через NTC Configurator укажите IP сервера, порт 5600, протокол FLEX 3.0 и отключите шифрование.
+
+Логи: `journalctl -u navtelecom -f`.
+
+## Полезные запросы
+
+```sql
+-- последние точки
+SELECT imei, recorded_at, event_alias, lat, lon, speed_kmh, satellites
+FROM telemetry_view ORDER BY recorded_at DESC LIMIT 20;
+
+-- ошибки разбора
+SELECT received_at, src_ip, packet_type, parse_error, hex
+FROM raw_packets WHERE parse_error IS NOT NULL ORDER BY id DESC LIMIT 20;
+
+-- назначить пользовательское поле: поле 238 (user_4u_1) = sc3 (float)
+INSERT INTO device_user_params (device_id, flex_field, alias, value_type)
+SELECT id, 238, 'sc3', 'f' FROM devices WHERE imei = '<IMEI>';
+```
 
 ## Безопасность
 
-`.env`, `.pgpass` и логи в git не коммитятся (см. `.gitignore`).
-В `.env.example` — только шаблон без реальных значений.
+`.env`, `.pgpass` и логи в git не попадают (см. `.gitignore`). Пароль БД хранится в `~/.pgpass`, в `DB_DSN` его можно не указывать.
