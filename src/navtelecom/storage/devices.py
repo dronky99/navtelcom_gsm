@@ -46,3 +46,30 @@ async def user_param_map(conn: asyncpg.Connection, device_id: int) -> Dict[int, 
     rows = await conn.fetch(
         "SELECT flex_field, alias, value_type FROM device_user_params WHERE device_id = $1", device_id)
     return {r["flex_field"]: (r["alias"], r["value_type"]) for r in rows}
+
+
+async def save_clock_offset(conn: asyncpg.Connection, device_id: int, offset: int) -> None:
+    await conn.execute(
+        "UPDATE devices SET clock_offset_sec = $2, clock_checked_at = now() WHERE id = $1",
+        device_id, offset)
+
+
+async def time_sync_allowed(conn: asyncpg.Connection, device_id: int, cooldown_sec: int) -> bool:
+    """True, если поправку этому терминалу не отправляли последние cooldown_sec секунд."""
+    return bool(await conn.fetchval(
+        """
+        SELECT time_sync_at IS NULL OR time_sync_at < now() - make_interval(secs => $2)
+        FROM devices WHERE id = $1
+        """, device_id, cooldown_sec))
+
+
+async def mark_time_sync(conn: asyncpg.Connection, device_id: int, offset: int) -> None:
+    await conn.execute(
+        """
+        UPDATE devices SET time_sync_at = now(), time_sync_offset = $2, time_sync_result = NULL
+        WHERE id = $1
+        """, device_id, offset)
+
+
+async def save_time_sync_result(conn: asyncpg.Connection, device_id: int, result: str) -> None:
+    await conn.execute("UPDATE devices SET time_sync_result = $2 WHERE id = $1", device_id, result[:32])

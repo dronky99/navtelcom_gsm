@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import struct
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -43,6 +44,8 @@ class Session:
     ntcb_server_id: int = C.DEFAULT_SERVER_ID
     fields: Optional[List[int]] = None
     user_params: Dict[int, Tuple[Optional[str], str]] = field(default_factory=dict)
+    # Команды, которые нужно отправить терминалу после ответа на текущий пакет
+    outbox: List[Tuple[bytes, str]] = field(default_factory=list)
 
     @property
     def tag(self) -> str:
@@ -145,6 +148,7 @@ class Session:
                 await tel_store.insert_rows(conn, self.device_id, raw_id, rows)
                 await dev_store.touch(conn, self.device_id)
         log.debug("%s: ~%s with %d record(s)", self.tag, pkt.type, len(rows))
+        await self._check_clock(pkt.records)
         if pkt.type == "A":
             return builder.ack_archive(pkt.count or 0)
         if pkt.type == "T":
@@ -158,11 +162,47 @@ class Session:
         return None
 
     async def _on_ntcb(self, pkt: NtcbPacket) -> Optional[bytes]:
-        # Ответы терминала на команды (*@..., *#..., *Z и т.п.) — только журналируем.
+        # Ответы терминала на команды (*@..., *#..., *Z и т.п.) — журналируем.
         async with self.pool.acquire() as conn:
             await self._raw(conn, pkt.raw, "ntcb")
+            if pkt.payload.startswith(b"*@SETTIME") and self.device_id is not None:
+                result = pkt.payload[len(b"*@SETTIME"):].strip().decode("ascii", "replace")
+                await dev_store.save_time_sync_result(conn, self.device_id, result)
+                log.info("%s: *!SETTIME answered: %s", self.tag, result)
+                return None
         log.info("%s: NTCB message %r", self.tag, pkt.payload[:64])
         return None
+
+    # ------------------------------------------------------------------ часы терминала
+    async def _check_clock(self, records) -> None:
+        """Сравнивает часы терминала с сервером по записи «текущее состояние».
+
+        Запись с номером 0 и событием 0xFF00 формируется терминалом в момент передачи,
+        поэтому её время — это текущее время терминала. При расхождении больше порога
+        ставим в очередь *!SETTIME (не чаще, чем раз в time_sync_cooldown сек).
+        """
+        cur = [r for r in records
+               if r.get("msg_number") == 0 and r.get("event_code") == C.EVENT_CURRENT_STATE
+               and isinstance(r.get("time"), int) and r["time"] > 0]
+        if not cur or self.device_id is None:
+            return
+        offset = int(round(time.time() - cur[-1]["time"]))
+        s = self.settings
+        async with self.pool.acquire() as conn:
+            await dev_store.save_clock_offset(conn, self.device_id, offset)
+            if abs(offset) < s.time_sync_threshold:
+                log.debug("%s: clock offset %+d s — ok", self.tag, offset)
+                return
+            log.warning("%s: device clock is off by %+d s (%.1f h)", self.tag, offset, offset / 3600)
+            if not s.time_sync:
+                return
+            if not await dev_store.time_sync_allowed(conn, self.device_id, s.time_sync_cooldown):
+                log.info("%s: time sync skipped (cooldown)", self.tag)
+                return
+            await dev_store.mark_time_sync(conn, self.device_id, offset)
+        self.outbox.append((builder.settime_command(offset, self.ntcb_device_id, self.ntcb_server_id),
+                            "ntcb_cmd"))
+        log.info("%s: sending *!SETTIME %+d", self.tag, offset)
 
     # ------------------------------------------------------------------ user params
     def _apply_user_params(self, rec: dict) -> None:

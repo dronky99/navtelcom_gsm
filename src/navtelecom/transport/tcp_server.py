@@ -98,6 +98,10 @@ class TerminalConnection:
             elif isinstance(pkt, Handshake) and s.imei is None:
                 # Отказ в регистрации — разрываем соединение
                 raise ConnectionResetError
+            # Команды, поставленные в очередь при обработке (например, *!SETTIME)
+            while s.outbox:
+                data, ptype = s.outbox.pop(0)
+                await self.send(data, ptype)
             if isinstance(pkt, FlexNegotiation) and s.fields is None:
                 log.debug("%s: waiting for renegotiation", s.tag)
 

@@ -56,3 +56,8 @@ def ack_ext_urgent(event_index: int) -> bytes:  # ~X<eventindex><crc8>
 def ntcb_command(text: str, device_id: int, server_id: int) -> bytes:
     """Текстовая команда NTCB, например '*?V', '*!1Y', '*!SYNC'."""
     return ntcb(text.encode("ascii"), recipient_id=device_id, sender_id=server_id)
+
+
+def settime_command(offset_sec: int, device_id: int, server_id: int) -> bytes:
+    """Корректировка часов терминала: *!SETTIME <±сек> (раздел 2.1 протокола)."""
+    return ntcb_command(f"*!SETTIME {int(offset_sec):+d}", device_id, server_id)

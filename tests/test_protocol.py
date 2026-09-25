@@ -168,6 +168,12 @@ class TestFlex(unittest.TestCase):
         self.assertEqual(pkt.type, "C")
         self.assertEqual(pkt.records[0]["gsm"], 31)
 
+    def test_settime_command(self):
+        pkt = builder.settime_command(63174, device_id=0, server_id=1)
+        self.assertEqual(pkt[16:], b"*!SETTIME +63174")
+        self.assertEqual(struct.unpack_from("<II", pkt, 4), (0, 1))
+        self.assertEqual(builder.settime_command(-30, 0, 1)[16:], b"*!SETTIME -30")
+
     def test_acks(self):
         self.assertEqual(builder.ack_archive(1)[:3], b"~A\x01")
         a = builder.ack_archive(1)

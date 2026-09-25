@@ -27,6 +27,11 @@ class Settings(BaseModel):
     # Сохранять hex-представление сырых пакетов (удобно для отладки)
     store_hex: bool = True
 
+    # --- Корректировка часов терминала (*!SETTIME) ---
+    time_sync: bool = True              # отправлять поправку, если часы расходятся
+    time_sync_threshold: int = 30       # порог расхождения, сек
+    time_sync_cooldown: int = 3600      # не чаще одного раза за N сек на терминал
+
     # --- Веб-интерфейс ---
     web_host: str = "0.0.0.0"
     web_port: int = 8080
@@ -62,6 +67,9 @@ def load_settings(env_file: Optional[str] = None) -> Settings:
         "idle_timeout": _env("IDLE_TIMEOUT"),
         "accept_unknown_devices": _env("ACCEPT_UNKNOWN_DEVICES"),
         "store_hex": _env("STORE_HEX"),
+        "time_sync": _env("TIME_SYNC"),
+        "time_sync_threshold": _env("TIME_SYNC_THRESHOLD"),
+        "time_sync_cooldown": _env("TIME_SYNC_COOLDOWN"),
         "web_host": _env("WEB_HOST"),
         "web_port": _env("WEB_PORT"),
         "web_tz": _env("WEB_TZ"),
