@@ -23,6 +23,7 @@ from ..protocol import builder
 from ..protocol import constants as C
 from ..protocol.fields_table import FIELDS
 from ..protocol.parser import FlexNegotiation, FlexPacket, FlexPing, Handshake, NtcbPacket
+from ..protocol.records import decode_record
 from ..storage import devices as dev_store
 from ..storage import raw as raw_store
 from ..storage import telemetry as tel_store
@@ -127,6 +128,10 @@ class Session:
             self.fields = pkt.fields
             log.info("%s: FLEX %d/%d, %d fields, record %d bytes", self.tag, pver, sver,
                      len(self.fields), sum(FIELDS[n][1] for n in self.fields))
+            if self.settings.time_sync:
+                # Запрос текущего состояния (*?A -> *#A): по нему сверяем часы терминала
+                self.outbox.append((builder.ntcb_command("*?A", self.ntcb_device_id,
+                                                         self.ntcb_server_id), "ntcb_cmd"))
         else:
             # Терминал пришлёт согласование заново с маской нужной версии
             log.info("%s: FLEX %d/%d requested, answering %d/%d", self.tag,
@@ -148,7 +153,9 @@ class Session:
                 await tel_store.insert_rows(conn, self.device_id, raw_id, rows)
                 await dev_store.touch(conn, self.device_id)
         log.debug("%s: ~%s with %d record(s)", self.tag, pkt.type, len(rows))
-        await self._check_clock(pkt.records)
+        await self._check_clock([r for r in pkt.records
+                                 if r.get("msg_number") == 0
+                                 and r.get("event_code") == C.EVENT_CURRENT_STATE])
         if pkt.type == "A":
             return builder.ack_archive(pkt.count or 0)
         if pkt.type == "T":
@@ -162,6 +169,9 @@ class Session:
         return None
 
     async def _on_ntcb(self, pkt: NtcbPacket) -> Optional[bytes]:
+        # Ответ на *?A: текущее состояние в основной записи FLEX
+        if pkt.payload.startswith(b"*#A") and self.fields and self.device_id is not None:
+            return await self._on_current_state(pkt)
         # Ответы терминала на команды (*@..., *#..., *Z и т.п.) — журналируем.
         async with self.pool.acquire() as conn:
             await self._raw(conn, pkt.raw, "ntcb")
@@ -173,17 +183,33 @@ class Session:
         log.info("%s: NTCB message %r", self.tag, pkt.payload[:64])
         return None
 
+    async def _on_current_state(self, pkt: NtcbPacket) -> None:
+        """*#A<запись>: сохраняем как телеметрию типа Q и сверяем часы."""
+        try:
+            rec, _ = decode_record(pkt.payload, self.fields, 3)
+        except ValueError as e:
+            await self.log_error(pkt.raw, f"*#A: {e}")
+            return None
+        self._apply_user_params(rec)
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                raw_id = await self._raw(conn, pkt.raw, "current_state")
+                await tel_store.insert_rows(conn, self.device_id, raw_id, [telemetry_row("Q", rec)])
+                await dev_store.touch(conn, self.device_id)
+        log.info("%s: current state received (*#A)", self.tag)
+        await self._check_clock([rec])
+        return None
+
     # ------------------------------------------------------------------ часы терминала
     async def _check_clock(self, records) -> None:
-        """Сравнивает часы терминала с сервером по записи «текущее состояние».
+        """Сравнивает часы терминала с сервером по записи текущего состояния.
 
-        Запись с номером 0 и событием 0xFF00 формируется терминалом в момент передачи,
-        поэтому её время — это текущее время терминала. При расхождении больше порога
-        ставим в очередь *!SETTIME (не чаще, чем раз в time_sync_cooldown сек).
+        Записи «текущее состояние» (номер 0, событие 0xFF00 в ~A/~C, а также ответ *#A)
+        формируются терминалом в момент передачи, поэтому их время — текущее время
+        терминала. При расхождении больше порога ставим в очередь *!SETTIME
+        (не чаще, чем раз в time_sync_cooldown сек).
         """
-        cur = [r for r in records
-               if r.get("msg_number") == 0 and r.get("event_code") == C.EVENT_CURRENT_STATE
-               and isinstance(r.get("time"), int) and r["time"] > 0]
+        cur = [r for r in records if isinstance(r.get("time"), int) and r["time"] > 0]
         if not cur or self.device_id is None:
             return
         offset = int(round(time.time() - cur[-1]["time"]))

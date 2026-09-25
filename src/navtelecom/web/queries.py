@@ -43,7 +43,7 @@ WITH bounds AS (
            t.valid_nav
     FROM telemetry t, per
     WHERE t.device_id = $1 AND t.recorded_at >= per.s AND t.recorded_at < per.e
-      AND t.packet_type IN ('A', 'T', 'C')
+      AND t.packet_type IN ('A', 'T', 'C', 'Q')
 )
 SELECT b::bigint AS b, count(*) AS n,
        max(eh_s) AS eh_s, max(can_eh_s) AS can_eh_s, max(eh_work_s) AS eh_work_s,
