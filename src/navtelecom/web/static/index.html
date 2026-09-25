@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мониторинг — Navtelecom</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Мониторинг техники</div>
+    <div class="controls">
+      <label class="field">
+        <span>Устройство</span>
+        <select id="device"></select>
+      </label>
+      <div class="segmented" role="tablist" aria-label="Период">
+        <button data-period="day" class="active">День</button>
+        <button data-period="month">Месяц</button>
+        <button data-period="quarter">Квартал</button>
+      </div>
+      <div class="datenav">
+        <button id="prev" aria-label="Предыдущий период">‹</button>
+        <input type="date" id="date">
+        <button id="next" aria-label="Следующий период">›</button>
+      </div>
+    </div>
+    <div class="user">
+      <span id="whoami"></span>
+      <button id="btn-users" hidden>Пользователи</button>
+      <button id="btn-password">Пароль</button>
+      <button id="btn-logout">Выйти</button>
+    </div>
+  </header>
+
+  <main>
+    <p class="period-title" id="period-title"></p>
+
+    <section class="kpis">
+      <div class="kpi"><span class="kpi-label">Записей за период</span><span class="kpi-value" id="kpi-records">—</span></div>
+      <div class="kpi"><span class="kpi-label">Наработка, ч</span><span class="kpi-value" id="kpi-motohours">—</span></div>
+      <div class="kpi"><span class="kpi-label">Расход топлива, л</span><span class="kpi-value" id="kpi-fuel">—</span></div>
+      <div class="kpi"><span class="kpi-label">Основное питание, В</span><span class="kpi-value" id="kpi-ext">—</span></div>
+      <div class="kpi"><span class="kpi-label">Резервное питание, В</span><span class="kpi-value" id="kpi-int">—</span></div>
+      <div class="kpi"><span class="kpi-label">Уровень GSM</span><span class="kpi-value" id="kpi-gsm">—</span></div>
+    </section>
+
+    <section class="grid">
+      <article class="card" id="card-motohours">
+        <h2>1. Моточасы</h2><p class="sub" data-sub></p>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
+      </article>
+
+      <article class="card" id="card-fuel">
+        <h2>2. Расход топлива</h2><p class="sub" data-sub></p>
+        <div class="chart-pair">
+          <div><h3>Накопительный, л</h3><div class="chart"><canvas data-chart="total"></canvas></div></div>
+          <div><h3>Моментальный, л/ч</h3><div class="chart"><canvas data-chart="rate"></canvas></div></div>
+        </div>
+        <p class="empty" hidden></p>
+      </article>
+
+      <article class="card" id="card-bucket">
+        <h2>3. Циклы ковша</h2><p class="sub">Источник данных пока не определён</p>
+        <p class="empty">Раздел в разработке: здесь будет количество рабочих циклов ковша за период.</p>
+      </article>
+
+      <article class="card" id="card-position">
+        <h2>4. Позиционирование</h2><p class="sub" data-sub></p>
+        <p class="empty">Раздел в разработке: здесь будет карта с треком за выбранную дату.</p>
+      </article>
+
+      <article class="card" id="card-power">
+        <h2>5. Напряжение питания</h2><p class="sub">Основное и резервное, В</p>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
+      </article>
+
+      <article class="card" id="card-gsm">
+        <h2>6. Уровень GSM</h2><p class="sub">0…31 (−113…−51 дБм)</p>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
+      </article>
+
+      <article class="card" id="card-fuellevel">
+        <h2>7. Уровень топлива — Escort TD-BLE</h2><p class="sub" data-sub></p>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
+      </article>
+
+      <article class="card" id="card-tilt">
+        <h2>8. Углы наклона — Escort DU-BLE</h2><p class="sub">Градусы, 0…180°</p>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="dlg-users">
+    <form method="dialog" class="dlg-head"><h2>Пользователи</h2><button aria-label="Закрыть">✕</button></form>
+    <table class="users">
+      <thead><tr><th>Логин</th><th>Роль</th><th>Статус</th><th>Последний вход</th><th></th></tr></thead>
+      <tbody id="users-body"></tbody>
+    </table>
+    <form id="user-form" class="inline-form">
+      <h3>Новый пользователь</h3>
+      <input name="username" placeholder="Логин" required autocomplete="off">
+      <input name="password" type="password" placeholder="Пароль (от 8 символов)" required autocomplete="new-password">
+      <label class="check"><input type="checkbox" name="is_superuser"> Администратор</label>
+      <button type="submit" class="primary">Добавить</button>
+      <p class="error" id="user-error" hidden></p>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-password">
+    <form method="dialog" class="dlg-head"><h2>Смена пароля</h2><button aria-label="Закрыть">✕</button></form>
+    <form id="password-form" class="stack-form">
+      <label>Текущий пароль<input name="old_password" type="password" required autocomplete="current-password"></label>
+      <label>Новый пароль<input name="new_password" type="password" required autocomplete="new-password"></label>
+      <label>Повторите<input name="new_password2" type="password" required autocomplete="new-password"></label>
+      <p class="error" id="password-error" hidden></p>
+      <p class="ok" id="password-ok" hidden>Пароль изменён</p>
+      <button type="submit" class="primary">Сохранить</button>
+    </form>
+  </dialog>
+
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

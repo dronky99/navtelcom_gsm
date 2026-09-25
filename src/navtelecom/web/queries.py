@@ -1,0 +1,157 @@
+"""Выборки для графиков: агрегирование телеметрии по интервалам за день/месяц/квартал."""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Dict, List
+
+import asyncpg
+
+PERIODS = {
+    # период: (date_trunc unit, длина периода, шаг агрегирования, сек)
+    "day": ("day", "1 day", 300),
+    "month": ("month", "1 month", 3600),
+    "quarter": ("quarter", "3 months", 6 * 3600),
+}
+
+U32_NONE = 4294967295
+DUT_ERROR_MIN = 65500     # 65500..65535 — коды ошибок цифрового ДУТ (Приложение Д)
+
+_SERIES_SQL = """
+WITH bounds AS (
+    SELECT date_trunc($3, $2::date::timestamp) AS s_local
+), per AS (
+    SELECT s_local AT TIME ZONE $4 AS s,
+           (s_local + $5::text::interval) AT TIME ZONE $4 AS e
+    FROM bounds
+), r AS (
+    SELECT floor(extract(epoch FROM t.recorded_at) / $6) * $6 AS b,
+           t.recorded_at,
+           NULLIF((t.params->>'engine_hours')::bigint, {u32}) AS eh_s,
+           NULLIF((t.params->>'can_engine_hours')::bigint, {u32}) AS can_eh_s,
+           NULLIF((t.params->>'engine_hours_work')::bigint, {u32}) AS eh_work_s,
+           (t.params->>'can_fuel_consumpt')::double precision AS can_fuel_l,
+           (t.params->>'fs1')::double precision / 1000.0 AS ble_fuel_l,
+           t.pwr_ext_mv / 1000.0 AS pwr_ext_v,
+           NULLIF((t.params->>'pwr_int')::int, 65535) / 1000.0 AS pwr_int_v,
+           CASE WHEN t.gsm BETWEEN 0 AND 31 THEN t.gsm END AS gsm,
+           CASE WHEN (t.params->>$7)::int < {dut_err} THEN (t.params->>$7)::int END AS fuel_lvl,
+           NULLIF((t.params->>$8)::int, -128) AS fuel_temp,
+           (t.params->>'as1')::double precision AS tilt1,
+           (t.params->>'as2')::double precision AS tilt2,
+           (t.params->>'as3')::double precision AS tilt3,
+           (t.params->>'as4')::double precision AS tilt4,
+           t.valid_nav
+    FROM telemetry t, per
+    WHERE t.device_id = $1 AND t.recorded_at >= per.s AND t.recorded_at < per.e
+      AND t.packet_type IN ('A', 'T', 'C')
+)
+SELECT b::bigint AS b, count(*) AS n,
+       max(eh_s) AS eh_s, max(can_eh_s) AS can_eh_s, max(eh_work_s) AS eh_work_s,
+       max(can_fuel_l) FILTER (WHERE can_fuel_l > 0) AS can_fuel_l,
+       max(ble_fuel_l) FILTER (WHERE ble_fuel_l > 0) AS ble_fuel_l,
+       avg(pwr_ext_v) AS pwr_ext_v, min(pwr_ext_v) AS pwr_ext_min, max(pwr_ext_v) AS pwr_ext_max,
+       avg(pwr_int_v) AS pwr_int_v, min(pwr_int_v) AS pwr_int_min, max(pwr_int_v) AS pwr_int_max,
+       avg(gsm) AS gsm, avg(fuel_lvl) AS fuel_lvl, avg(fuel_temp) AS fuel_temp,
+       avg(tilt1) AS tilt1, avg(tilt2) AS tilt2, avg(tilt3) AS tilt3, avg(tilt4) AS tilt4,
+       count(*) FILTER (WHERE valid_nav) AS nav_points
+FROM r GROUP BY b ORDER BY b
+""".format(u32=U32_NONE, dut_err=DUT_ERROR_MIN)
+
+_BOUNDS_SQL = """
+SELECT extract(epoch FROM date_trunc($2, $1::date::timestamp) AT TIME ZONE $3)::bigint AS s,
+       extract(epoch FROM (date_trunc($2, $1::date::timestamp) + $4::text::interval) AT TIME ZONE $3)::bigint AS e
+"""
+
+
+def _r(v, nd=3):
+    return None if v is None else round(float(v), nd)
+
+
+def _counter(rows, key: str, scale: float = 1.0) -> Dict[str, Any]:
+    """Накопительный счётчик: значения по интервалам, приращения, итог за период."""
+    pts = [(r["b"] * 1000, r[key] / scale) for r in rows if r[key] is not None]
+    inc = []
+    for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+        d = v1 - v0
+        inc.append((t1, d if d >= 0 else None, (t1 - t0) / 3.6e6))
+    total = None
+    if len(pts) >= 2:
+        total = sum(d for _, d, _ in inc if d is not None)
+    return {
+        "points": [[t, _r(v)] for t, v in pts],
+        "increments": [[t, _r(d)] for t, d, _ in inc],
+        "rate": [[t, _r(d / h) if d is not None and h > 0 else None] for t, d, h in inc],
+        "total": _r(total),
+        "last": _r(pts[-1][1]) if pts else None,
+    }
+
+
+def _series(rows, key: str, nd: int = 3) -> List[list]:
+    return [[r["b"] * 1000, _r(r[key], nd)] for r in rows if r[key] is not None]
+
+
+async def devices(conn: asyncpg.Connection) -> List[Dict[str, Any]]:
+    rows = await conn.fetch(
+        """
+        SELECT d.id, d.imei, d.name, d.model, d.last_seen_at, count(t.id) AS records
+        FROM devices d LEFT JOIN telemetry t ON t.device_id = d.id
+        WHERE d.is_active GROUP BY d.id ORDER BY d.last_seen_at DESC NULLS LAST
+        """)
+    return [{"id": r["id"], "imei": r["imei"], "name": r["name"] or r["imei"],
+             "model": r["model"], "records": r["records"],
+             "last_seen": r["last_seen_at"].isoformat() if r["last_seen_at"] else None}
+            for r in rows]
+
+
+async def series(conn: asyncpg.Connection, *, device_id: int, period: str, day: date,
+                 tz: str, fuel_slot: int) -> Dict[str, Any]:
+    unit, length, step = PERIODS[period]
+    lvl_key = f"rs485fuel_level{fuel_slot}"
+    temp_key = f"rs485fuel_temp{fuel_slot}"
+    rows = await conn.fetch(_SERIES_SQL, device_id, day, unit, tz, length, step, lvl_key, temp_key)
+    b = await conn.fetchrow(_BOUNDS_SQL, day, unit, tz, length)
+
+    # Моточасы: берём первый источник, в котором есть данные
+    motohours = None
+    for key, label in (("eh_s", "Моточасы по датчику работы (поле 37)"),
+                       ("can_eh_s", "Моточасы по CAN (поле 67)"),
+                       ("eh_work_s", "Моточасы под нагрузкой (поле 205)")):
+        c = _counter(rows, key, 3600.0)
+        if c["points"] and (c["last"] or 0) > 0:
+            motohours = dict(c, source=label)
+            break
+
+    fuel = None
+    for key, label in (("can_fuel_l", "CAN: полный расход топлива (поле 54)"),
+                       ("ble_fuel_l", "BLE-расходомер fs1")):
+        c = _counter(rows, key)
+        if c["points"]:
+            fuel = dict(c, source=label)
+            break
+
+    tilt = {f"as{i}": _series(rows, f"tilt{i}", 1) for i in range(1, 5)}
+    tilt = {k: v for k, v in tilt.items() if v}
+
+    return {
+        "period": {"start": b["s"] * 1000, "end": b["e"] * 1000, "step_sec": step,
+                   "kind": period, "tz": tz},
+        "records": sum(r["n"] for r in rows),
+        "motohours": motohours,
+        "fuel_consumption": fuel,
+        "bucket_cycles": None,
+        "position": {"points_with_fix": sum(r["nav_points"] for r in rows)},
+        "power": {
+            "ext": _series(rows, "pwr_ext_v"), "ext_min": _series(rows, "pwr_ext_min"),
+            "ext_max": _series(rows, "pwr_ext_max"),
+            "int": _series(rows, "pwr_int_v"), "int_min": _series(rows, "pwr_int_min"),
+            "int_max": _series(rows, "pwr_int_max"),
+        },
+        "gsm": _series(rows, "gsm", 1),
+        "fuel_level": {"slot": fuel_slot, "level": _series(rows, "fuel_lvl", 1),
+                       "temp": _series(rows, "fuel_temp", 1)},
+        "tilt": tilt,
+    }
+
+
+async def valid_timezone(conn: asyncpg.Connection, tz: str) -> bool:
+    return bool(await conn.fetchval("SELECT 1 FROM pg_timezone_names WHERE name = $1", tz))

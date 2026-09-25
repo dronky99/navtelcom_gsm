@@ -49,6 +49,7 @@ class TerminalConnection:
                     break
                 if not chunk:
                     break
+                log.debug("%s: rx %d bytes: %s", s.tag, len(chunk), chunk[:64].hex())
                 buf += chunk
                 if len(buf) > MAX_BUFFER:
                     await s.log_error(bytes(buf[:1024]), "buffer overflow, dropping")
@@ -64,6 +65,14 @@ class TerminalConnection:
         finally:
             registry.unregister(s.imei, self)
             await wait_closed(self.writer)
+            if buf:
+                # Недочитанный пакет: сохраняем для разбора причин
+                log.warning("%s: %d unparsed bytes at disconnect: %s",
+                            s.tag, len(buf), bytes(buf[:64]).hex())
+                try:
+                    await s.log_error(bytes(buf), "incomplete packet at disconnect")
+                except Exception:
+                    log.exception("%s: failed to store unparsed tail", s.tag)
             log.info("disconnect %s", s.tag)
 
     async def _drain_buffer(self, buf: bytearray) -> None:

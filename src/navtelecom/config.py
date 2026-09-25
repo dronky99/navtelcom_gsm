@@ -27,6 +27,13 @@ class Settings(BaseModel):
     # Сохранять hex-представление сырых пакетов (удобно для отладки)
     store_hex: bool = True
 
+    # --- Веб-интерфейс ---
+    web_host: str = "0.0.0.0"
+    web_port: int = 8080
+    web_tz: str = "Asia/Yekaterinburg"      # часовой пояс по умолчанию для периодов
+    web_fuel_slot: int = 1                  # номер ДУТ, к которому привязан Escort TD-BLE
+    web_secure_cookie: bool = False         # true — только при работе через HTTPS
+
     @field_validator("listen_port_udp", mode="before")
     @classmethod
     def _empty_udp(cls, v):
@@ -55,5 +62,10 @@ def load_settings(env_file: Optional[str] = None) -> Settings:
         "idle_timeout": _env("IDLE_TIMEOUT"),
         "accept_unknown_devices": _env("ACCEPT_UNKNOWN_DEVICES"),
         "store_hex": _env("STORE_HEX"),
+        "web_host": _env("WEB_HOST"),
+        "web_port": _env("WEB_PORT"),
+        "web_tz": _env("WEB_TZ"),
+        "web_fuel_slot": _env("WEB_FUEL_SLOT"),
+        "web_secure_cookie": _env("WEB_SECURE_COOKIE"),
     }
     return Settings(**{k: v for k, v in raw.items() if v is not None})

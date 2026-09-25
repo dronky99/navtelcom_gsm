@@ -1,0 +1,332 @@
+"use strict";
+
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Yekaterinburg";
+const state = { device: null, period: "day", date: todayISO(), me: null };
+const charts = {};
+
+// ---------------------------------------------------------------- утилиты
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function $(sel, root = document) { return root.querySelector(sel); }
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function fmt(v, nd = 1) { return v === null || v === undefined ? "—" : Number(v).toLocaleString("ru-RU", { maximumFractionDigits: nd, minimumFractionDigits: nd }); }
+function last(series) { return series && series.length ? series[series.length - 1][1] : null; }
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* нет хранилища */ } }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", "X-Requested-With": "navtelecom", ...(opts.headers || {}) },
+  });
+  if (r.status === 401) { location.href = "/login"; throw new Error("unauthorized"); }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+  if (!r.ok) throw new Error((data && data.error) || `Ошибка ${r.status}`);
+  return data;
+}
+
+function shiftDate(iso, period, dir) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (period === "day") dt.setDate(dt.getDate() + dir);
+  else if (period === "month") { dt.setDate(1); dt.setMonth(dt.getMonth() + dir); }
+  else { dt.setDate(1); dt.setMonth(dt.getMonth() + 3 * dir); }
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+function periodTitle(p) {
+  const s = new Date(p.start);
+  if (p.kind === "day") return s.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", weekday: "long" });
+  if (p.kind === "month") return s.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  return `${Math.floor(s.getMonth() / 3) + 1}-й квартал ${s.getFullYear()} г.`;
+}
+
+// ---------------------------------------------------------------- графики
+function tickFormatter(kind) {
+  const f = kind === "day"
+    ? new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" })
+    : new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
+  return (v) => f.format(new Date(v));
+}
+const tooltipDate = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+function drawChart(key, canvas, datasets, period, yOpts = {}) {
+  if (charts[key]) charts[key].destroy();
+  const text = cssVar("--muted"), grid = cssVar("--grid");
+  const scales = {
+    x: {
+      type: "linear", min: period.start, max: period.end,
+      ticks: {
+        color: text, maxTicksLimit: 10, callback: tickFormatter(period.kind),
+        // шаг от начала периода (локальная полночь): 3 ч / 5 дней / 7 дней
+        stepSize: { day: 3 * 3600e3, month: 5 * 86400e3, quarter: 7 * 86400e3 }[period.kind],
+      },
+      grid: { color: grid },
+    },
+    y: { ticks: { color: text }, grid: { color: grid }, ...yOpts.y },
+  };
+  if (yOpts.y2) scales.y2 = { position: "right", ticks: { color: text }, grid: { drawOnChartArea: false }, ...yOpts.y2 };
+  charts[key] = new Chart(canvas, {
+    type: "line",
+    data: { datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
+      interaction: { mode: "nearest", axis: "x", intersect: false },
+      plugins: {
+        legend: { display: datasets.length > 1, labels: { color: text, boxWidth: 12 } },
+        tooltip: {
+          callbacks: {
+            title: (items) => items.length ? tooltipDate.format(new Date(items[0].parsed.x)) : "",
+            label: yOpts.label || ((c) => `${c.dataset.label}: ${fmt(c.parsed.y, 2)}`),
+          },
+        },
+      },
+      scales,
+      elements: { point: { radius: 0, hoverRadius: 4 }, line: { borderWidth: 2, tension: 0.15 } },
+    },
+  });
+}
+
+function ds(label, series, color, extra = {}) {
+  return {
+    label, data: (series || []).map(([x, y]) => ({ x, y })),
+    borderColor: color, backgroundColor: color, spanGaps: false, ...extra,
+  };
+}
+
+function setEmpty(cardId, message) {
+  const card = document.getElementById(cardId);
+  const empty = $(".empty", card);
+  if (message) {
+    card.classList.add("is-empty");
+    empty.textContent = message;
+    empty.hidden = false;
+  } else {
+    card.classList.remove("is-empty");
+    empty.hidden = true;
+  }
+}
+
+// ---------------------------------------------------------------- отрисовка блоков
+function render(d) {
+  const p = d.period;
+  $("#period-title").textContent = `${periodTitle(p)} · часовой пояс ${p.tz}`;
+  $("#kpi-records").textContent = d.records.toLocaleString("ru-RU");
+  $("#kpi-motohours").textContent = d.motohours ? fmt(d.motohours.total, 1) : "—";
+  $("#kpi-fuel").textContent = d.fuel_consumption ? fmt(d.fuel_consumption.total, 1) : "—";
+  $("#kpi-ext").textContent = fmt(last(d.power.ext), 2);
+  $("#kpi-int").textContent = fmt(last(d.power.int), 2);
+  const g = last(d.gsm);
+  $("#kpi-gsm").textContent = g === null ? "—" : `${Math.round(g)} / 31`;
+
+  // 1. Моточасы
+  const mh = document.getElementById("card-motohours");
+  if (d.motohours) {
+    $("[data-sub]", mh).textContent = `${d.motohours.source}. Показание: ${fmt(d.motohours.last, 1)} ч, наработка за период: ${fmt(d.motohours.total, 1)} ч`;
+    setEmpty("card-motohours", null);
+    drawChart("mh", $("canvas", mh), [ds("Моточасы, ч", d.motohours.points, cssVar("--s1"))], p);
+  } else {
+    $("[data-sub]", mh).textContent = "Поля 37 / 67 / 205";
+    setEmpty("card-motohours", "Нет данных о моточасах за период. Проверьте, что в терминале настроен датчик работы двигателя или CAN.");
+  }
+
+  // 2. Расход топлива
+  const fc = document.getElementById("card-fuel");
+  if (d.fuel_consumption) {
+    $("[data-sub]", fc).textContent = `${d.fuel_consumption.source}. За период: ${fmt(d.fuel_consumption.total, 1)} л`;
+    setEmpty("card-fuel", null);
+    drawChart("fuelTotal", $("canvas[data-chart=total]", fc), [ds("Расход, л", d.fuel_consumption.points, cssVar("--s2"))], p);
+    drawChart("fuelRate", $("canvas[data-chart=rate]", fc), [ds("Расход, л/ч", d.fuel_consumption.rate, cssVar("--s3"), { stepped: true })], p, { y: { min: 0 } });
+  } else {
+    $("[data-sub]", fc).textContent = "CAN (поле 54) или BLE-расходомер";
+    setEmpty("card-fuel", "Нет данных о расходе топлива за период. Источник: CAN-шина или расходомер — сейчас не подключены.");
+  }
+
+  // 4. Позиционирование (заглушка)
+  $("[data-sub]", document.getElementById("card-position")).textContent =
+    `Точек с валидными координатами за период: ${d.position.points_with_fix}`;
+
+  // 5. Питание
+  const pw = document.getElementById("card-power");
+  if (d.power.ext.length || d.power.int.length) {
+    setEmpty("card-power", null);
+    drawChart("power", $("canvas", pw), [
+      ds("Основное, В", d.power.ext, cssVar("--s1")),
+      ds("Резервное, В", d.power.int, cssVar("--s2")),
+    ], p, { y: { min: 0 } });
+  } else setEmpty("card-power", "Нет данных за период");
+
+  // 6. GSM
+  const gs = document.getElementById("card-gsm");
+  if (d.gsm.length) {
+    setEmpty("card-gsm", null);
+    drawChart("gsm", $("canvas", gs), [ds("GSM", d.gsm, cssVar("--s3"))], p, {
+      y: { min: 0, max: 31 },
+      label: (c) => `GSM: ${fmt(c.parsed.y, 0)} (≈ ${Math.round(-113 + 2 * c.parsed.y)} дБм)`,
+    });
+  } else setEmpty("card-gsm", "Нет данных за период");
+
+  // 7. Уровень топлива (Escort TD-BLE → слот ДУТ)
+  const fl = document.getElementById("card-fuellevel");
+  $("[data-sub]", fl).textContent = `Слот ДУТ №${d.fuel_level.slot}: уровень (отн. ед. или 0,1 л при тарировке) и температура, °C`;
+  if (d.fuel_level.level.length) {
+    setEmpty("card-fuellevel", null);
+    drawChart("fuelLevel", $("canvas", fl), [
+      ds("Уровень", d.fuel_level.level, cssVar("--s1"), { yAxisID: "y" }),
+      ds("Температура, °C", d.fuel_level.temp, cssVar("--s2"), { yAxisID: "y2" }),
+    ], p, { y: { min: 0 }, y2: {} });
+  } else setEmpty("card-fuellevel", `Нет данных от датчика в слоте ДУТ №${d.fuel_level.slot} за период`);
+
+  // 8. Углы наклона (Escort DU-BLE → пользовательские параметры as1..as4)
+  const tl = document.getElementById("card-tilt");
+  const keys = Object.keys(d.tilt);
+  if (keys.length) {
+    setEmpty("card-tilt", null);
+    const colors = [cssVar("--s1"), cssVar("--s2"), cssVar("--s3"), cssVar("--s4")];
+    drawChart("tilt", $("canvas", tl), keys.map((k, i) => ds(`Датчик ${k.slice(2)}, °`, d.tilt[k], colors[i])), p);
+  } else {
+    setEmpty("card-tilt", "Данных нет: нужно сопоставить пользовательские параметры терминала с каналами as1…as4 датчика.");
+  }
+}
+
+// ---------------------------------------------------------------- загрузка
+async function refresh() {
+  if (!state.device) return;
+  $("#date").value = state.date;
+  document.querySelectorAll(".segmented button").forEach((b) => b.classList.toggle("active", b.dataset.period === state.period));
+  store("nt.device", state.device); store("nt.period", state.period);
+  const q = new URLSearchParams({ device_id: state.device, period: state.period, date: state.date, tz: TZ });
+  document.body.setAttribute("aria-busy", "true");
+  try {
+    render(await api(`/api/series?${q}`));
+  } catch (e) {
+    $("#period-title").textContent = `Ошибка загрузки: ${e.message}`;
+  } finally {
+    document.body.removeAttribute("aria-busy");
+  }
+}
+
+async function init() {
+  state.me = await api("/api/me");
+  $("#whoami").textContent = state.me.username;
+  $("#btn-users").hidden = !state.me.is_superuser;
+
+  const devices = await api("/api/devices");
+  const sel = $("#device");
+  sel.replaceChildren(...devices.map((d) => {
+    const o = document.createElement("option");
+    o.value = d.id;
+    o.textContent = d.name === d.imei ? d.imei : `${d.name} (${d.imei})`;
+    return o;
+  }));
+  if (!devices.length) {
+    $("#period-title").textContent = "Нет подключённых устройств";
+    return;
+  }
+  const saved = load("nt.device");
+  state.device = devices.some((d) => String(d.id) === saved) ? saved : String(devices[0].id);
+  sel.value = state.device;
+  const sp = load("nt.period");
+  if (["day", "month", "quarter"].includes(sp)) state.period = sp;
+  await refresh();
+}
+
+$("#device").addEventListener("change", (e) => { state.device = e.target.value; refresh(); });
+document.querySelectorAll(".segmented button").forEach((b) =>
+  b.addEventListener("click", () => { state.period = b.dataset.period; refresh(); }));
+$("#date").addEventListener("change", (e) => { if (e.target.value) { state.date = e.target.value; refresh(); } });
+$("#prev").addEventListener("click", () => { state.date = shiftDate(state.date, state.period, -1); refresh(); });
+$("#next").addEventListener("click", () => { state.date = shiftDate(state.date, state.period, 1); refresh(); });
+$("#btn-logout").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {});
+  location.href = "/login";
+});
+
+// ---------------------------------------------------------------- пользователи
+function cell(text, cls) {
+  const td = document.createElement("td");
+  if (cls) td.className = cls;
+  if (text !== undefined) td.textContent = text;
+  return td;
+}
+function button(label, onClick) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = label; b.addEventListener("click", onClick);
+  return b;
+}
+
+async function loadUsers() {
+  const users = await api("/api/users");
+  const body = $("#users-body");
+  body.replaceChildren(...users.map((u) => {
+    const tr = document.createElement("tr");
+    tr.append(cell(u.username), cell(u.is_superuser ? "Администратор" : "Пользователь"));
+    const st = cell(); const badge = document.createElement("span");
+    badge.className = "badge" + (u.is_active ? "" : " off");
+    badge.textContent = u.is_active ? "активен" : "отключён";
+    st.append(badge); tr.append(st);
+    tr.append(cell(u.last_login_at ? new Date(u.last_login_at).toLocaleString("ru-RU") : "—"));
+    const act = cell(undefined, "actions");
+    const self = u.id === state.me.id;
+    act.append(button("Сменить пароль", async () => {
+      const pw = prompt(`Новый пароль для ${u.username} (от 8 символов):`);
+      if (!pw) return;
+      try { await api(`/api/users/${u.id}`, { method: "PATCH", body: JSON.stringify({ password: pw }) }); alertUser("Пароль изменён"); }
+      catch (e) { alertUser(e.message, true); }
+    }));
+    if (!self) {
+      act.append(button(u.is_active ? "Отключить" : "Включить", () => patchUser(u.id, { is_active: !u.is_active })));
+      act.append(button(u.is_superuser ? "Снять админа" : "Сделать админом", () => patchUser(u.id, { is_superuser: !u.is_superuser })));
+    }
+    tr.append(act);
+    return tr;
+  }));
+}
+function alertUser(msg, isErr) {
+  const e = $("#user-error");
+  e.textContent = msg; e.className = isErr ? "error" : "ok"; e.hidden = false;
+}
+async function patchUser(id, body) {
+  try { await api(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }); await loadUsers(); }
+  catch (e) { alertUser(e.message, true); }
+}
+
+$("#btn-users").addEventListener("click", async () => {
+  $("#user-error").hidden = true;
+  await loadUsers();
+  $("#dlg-users").showModal();
+});
+$("#user-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    await api("/api/users", { method: "POST", body: JSON.stringify({
+      username: f.username.value.trim(), password: f.password.value, is_superuser: f.is_superuser.checked,
+    }) });
+    f.reset();
+    alertUser("Пользователь добавлен");
+    await loadUsers();
+  } catch (e) { alertUser(e.message, true); }
+});
+
+// ---------------------------------------------------------------- свой пароль
+$("#btn-password").addEventListener("click", () => {
+  $("#password-form").reset(); $("#password-error").hidden = true; $("#password-ok").hidden = true;
+  $("#dlg-password").showModal();
+});
+$("#password-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, err = $("#password-error");
+  err.hidden = true; $("#password-ok").hidden = true;
+  if (f.new_password.value !== f.new_password2.value) { err.textContent = "Пароли не совпадают"; err.hidden = false; return; }
+  try {
+    await api("/api/me/password", { method: "POST", body: JSON.stringify({ old_password: f.old_password.value, new_password: f.new_password.value }) });
+    f.reset(); $("#password-ok").hidden = false;
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+});
+
+init().catch((e) => { $("#period-title").textContent = `Ошибка: ${e.message}`; });

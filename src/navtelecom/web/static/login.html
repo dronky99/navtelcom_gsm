@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход — Navtelecom</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>Мониторинг техники</h1>
+    <p class="muted">Navtelecom SMART S-2435</p>
+    <form id="login-form" autocomplete="on">
+      <label>Логин
+        <input name="username" autocomplete="username" required autofocus>
+      </label>
+      <label>Пароль
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="error" id="login-error" hidden></p>
+      <button type="submit" class="primary">Войти</button>
+    </form>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>
