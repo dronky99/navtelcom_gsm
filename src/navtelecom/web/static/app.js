@@ -262,8 +262,7 @@ function renderTrack(d) {
   setEmpty("card-position", null);
   const dist = st.mileage_km != null ? `${fmt(st.mileage_km, 1)} км (по одометру)` : `${fmt(st.distance_km, 1)} км`;
   sub.textContent = d.points.length
-    ? `Пробег ${dist} · макс. ${fmt(st.max_speed_kmh, 0)} км/ч · стоянок ${st.stops} · событий ${st.events} · точек ${st.raw_points - st.filtered_out}` +
-      (st.filtered_out ? ` · отброшено выбросов GPS: ${st.filtered_out}` : "")
+    ? `Пробег ${dist} · макс. ${fmt(st.max_speed_kmh, 0)} км/ч · стоянок ${st.stops} · событий ${st.events} · точек ${st.shown_points} (отброшено выбросов GPS: ${st.filtered_out})`
     : "За период нет точек с валидными координатами";
 
   drawTrack(d.points);

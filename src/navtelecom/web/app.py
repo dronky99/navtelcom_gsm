@@ -45,6 +45,10 @@ async def security_headers(request: web.Request, handler):
         "Content-Security-Policy",
         f"default-src 'self'; img-src 'self' data: {OSM_TILES}; style-src 'self'; script-src 'self'; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    # Страницы и статику браузер всегда перепроверяет (304 при неизменном файле),
+    # чтобы после обновления не оставался старый app.js
+    if request.path.startswith("/static/") or request.path in ("/", "/login"):
+        resp.headers.setdefault("Cache-Control", "no-cache")
     return resp
 
 
