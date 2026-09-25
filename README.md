@@ -7,6 +7,7 @@
 
 - Протокол: [docs/protocol.md](docs/protocol.md)
 - Архитектура: [docs/architecture.md](docs/architecture.md)
+- Эксплуатация (сервер, службы, БД, терминал, задачи): [docs/operations.md](docs/operations.md)
 
 ## Что умеет
 
