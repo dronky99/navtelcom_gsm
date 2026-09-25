@@ -146,9 +146,6 @@ function render(d) {
     setEmpty("card-fuel", "Нет данных о расходе топлива за период. Источник: CAN-шина или расходомер — сейчас не подключены.");
   }
 
-  // 4. Позиционирование (заглушка)
-  $("[data-sub]", document.getElementById("card-position")).textContent =
-    `Точек с валидными координатами за период: ${d.position.points_with_fix}`;
 
   // 5. Питание
   const pw = document.getElementById("card-power");
@@ -193,6 +190,117 @@ function render(d) {
   }
 }
 
+// ---------------------------------------------------------------- 4. карта
+const SPEED_BINS = [
+  { max: 5, color: "#7a8699" }, { max: 20, color: "#2e9d5b" }, { max: 40, color: "#d4a106" },
+  { max: 60, color: "#e8710a" }, { max: Infinity, color: "#d93025" },
+];
+const GAP_MS = 10 * 60 * 1000;   // разрыв данных > 10 мин — пунктир
+const mapState = { map: null, track: null, stops: null, events: null, last: null };
+const dtFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const tFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+function speedColor(v) { return SPEED_BINS.find((b) => v < b.max).color; }
+function esc(t) { const d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+
+function ensureMap() {
+  if (mapState.map || typeof L === "undefined") return mapState.map;
+  const map = L.map("map", { zoomControl: true, attributionControl: true, preferCanvas: true });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">участники OpenStreetMap</a>',
+  }).addTo(map);
+  map.attributionControl.setPrefix(false);
+  mapState.track = L.layerGroup().addTo(map);
+  mapState.stops = L.layerGroup().addTo(map);
+  mapState.events = L.layerGroup().addTo(map);
+  mapState.last = L.layerGroup().addTo(map);
+  map.setView([55.19, 61.36], 11);
+  mapState.map = map;
+  $("#show-stops").addEventListener("change", (e) => toggleLayer(mapState.stops, e.target.checked));
+  $("#show-events").addEventListener("change", (e) => toggleLayer(mapState.events, e.target.checked));
+  return map;
+}
+function toggleLayer(layer, on) { if (on) layer.addTo(mapState.map); else layer.remove(); }
+
+function drawTrack(points) {
+  // Отрезки одного цвета объединяем в одну линию; разрывы по времени — пунктиром
+  let cur = null;
+  const flush = () => { if (cur && cur.pts.length > 1) L.polyline(cur.pts, cur.style).addTo(mapState.track); };
+  for (let i = 1; i < points.length; i++) {
+    const [t0, la0, lo0] = points[i - 1];
+    const [t1, la1, lo1, sp] = points[i];
+    const gap = t1 - t0 > GAP_MS;
+    const key = gap ? "gap" : speedColor(sp);
+    if (!cur || cur.key !== key) {
+      flush();
+      cur = {
+        key, pts: [[la0, lo0]],
+        style: gap ? { color: "#7a8699", weight: 3, opacity: 0.8, dashArray: "4 8" }
+                   : { color: key, weight: 4, opacity: 0.9 },
+      };
+    }
+    cur.pts.push([la1, lo1]);
+  }
+  flush();
+}
+
+function renderTrack(d) {
+  const card = document.getElementById("card-position");
+  const sub = $("[data-sub]", card);
+  const note = $("#map-note");
+  const st = d.stats;
+  const map = ensureMap();
+  if (!map) { setEmpty("card-position", "Не удалось загрузить библиотеку карты"); return; }
+  [mapState.track, mapState.stops, mapState.events, mapState.last].forEach((l) => l.clearLayers());
+
+  if (!d.points.length && !d.last) {
+    sub.textContent = "Нет ни одной точки с валидными координатами";
+    setEmpty("card-position", "Терминал ещё не передавал координаты: навигация невалидна (нет спутников).");
+    return;
+  }
+  setEmpty("card-position", null);
+  const dist = st.mileage_km != null ? `${fmt(st.mileage_km, 1)} км (по одометру)` : `${fmt(st.distance_km, 1)} км`;
+  sub.textContent = d.points.length
+    ? `Пробег ${dist} · макс. ${fmt(st.max_speed_kmh, 0)} км/ч · стоянок ${st.stops} · событий ${st.events} · точек ${st.shown_points} из ${st.raw_points}` +
+      (st.filtered_out ? ` (отброшено выбросов: ${st.filtered_out})` : "")
+    : "За период нет точек с валидными координатами";
+
+  drawTrack(d.points);
+  const bounds = d.points.map((p) => [p[1], p[2]]);
+
+  d.stops.forEach((s) => {
+    L.circleMarker([s.lat, s.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#1a73e8", fillOpacity: 1 })
+      .bindPopup(`<b>Стоянка</b><br>${dtFmt.format(new Date(s.start))} — ${s.ongoing ? "продолжается" : tFmt.format(new Date(s.end))}<br>${fmt(s.duration_min, 0)} мин`)
+      .addTo(mapState.stops);
+    bounds.push([s.lat, s.lon]);
+  });
+  d.events.forEach((e) => {
+    L.circleMarker([e.lat, e.lon], { radius: 5, color: "#fff", weight: 1.5, fillColor: "#d93025", fillOpacity: 1 })
+      .bindPopup(`<b>${esc(e.alias || e.code)}</b><br>${esc(e.text || "")}<br>${dtFmt.format(new Date(e.t))}`)
+      .addTo(mapState.events);
+  });
+
+  if (d.last) {
+    const ago = d.last_seen ? Math.round((Date.now() - new Date(d.last_seen)) / 60000) : null;
+    L.circleMarker([d.last.lat, d.last.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#111", fillOpacity: 1 })
+      .bindPopup(`<b>Последняя позиция</b><br>${dtFmt.format(new Date(d.last.t))}<br>скорость ${fmt(d.last.speed_kmh, 0)} км/ч, спутников ${d.last.sats ?? "—"}` +
+                 (ago !== null ? `<br>на связи ${ago < 1 ? "только что" : `${ago} мин назад`}` : ""))
+      .addTo(mapState.last);
+  }
+
+  if (!d.points.length && d.last) {
+    note.textContent = `За период нет точек с координатами. Показана последняя известная позиция: ${dtFmt.format(new Date(d.last.t))}.`;
+    note.hidden = false;
+    map.setView([d.last.lat, d.last.lon], 15);
+  } else {
+    note.hidden = true;
+    if (bounds.length === 1) map.setView(bounds[0], 16);
+    else map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
+  }
+  setTimeout(() => map.invalidateSize(), 0);
+}
+
 // ---------------------------------------------------------------- загрузка
 async function refresh() {
   if (!state.device) return;
@@ -202,7 +310,9 @@ async function refresh() {
   const q = new URLSearchParams({ device_id: state.device, period: state.period, date: state.date, tz: TZ });
   document.body.setAttribute("aria-busy", "true");
   try {
-    render(await api(`/api/series?${q}`));
+    const [series, trackData] = await Promise.all([api(`/api/series?${q}`), api(`/api/track?${q}`)]);
+    render(series);
+    renderTrack(trackData);
   } catch (e) {
     $("#period-title").textContent = `Ошибка загрузки: ${e.message}`;
   } finally {

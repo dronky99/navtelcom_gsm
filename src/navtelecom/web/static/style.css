@@ -172,6 +172,55 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 }
 .card.is-empty .chart, .card.is-empty .chart-pair { display: none; }
 
+/* ---------- карта ---------- */
+.card.wide { grid-column: 1 / -1; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.map-toggles { display: flex; gap: 14px; color: var(--muted); font-size: 13px; }
+.map-wrap { position: relative; }
+#map {
+  height: 460px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--grid);
+}
+.map-note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  z-index: 500;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+}
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: 12px; }
+.map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 22px; height: 4px; border-radius: 2px; }
+.sw.s0 { background: #7a8699; }
+.sw.s1 { background: #2e9d5b; }
+.sw.s2 { background: #d4a106; }
+.sw.s3 { background: #e8710a; }
+.sw.s4 { background: #d93025; }
+.sw.gap { background: repeating-linear-gradient(90deg, #7a8699 0 4px, transparent 4px 8px); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
+.dot.stop { background: #1a73e8; }
+.dot.event { background: #d93025; width: 8px; height: 8px; }
+.dot.last { background: #111; }
+.card.is-empty .map-wrap, .card.is-empty .map-legend { display: none; }
+.leaflet-container { font: inherit; }
+.leaflet-popup-content { margin: 10px 12px; line-height: 1.4; }
+.leaflet-popup-content b { font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }
+  .leaflet-control-zoom a, .leaflet-control-attribution { background: var(--surface) !important; color: var(--text) !important; }
+  .leaflet-control-attribution a { color: var(--accent); }
+}
+
 /* ---------- диалоги ---------- */
 dialog {
   border: 1px solid var(--border);
@@ -213,6 +262,7 @@ table.users td.actions button { padding: 3px 8px; font-size: 12px; }
   .topbar { padding: 10px 16px; }
   main { padding: 12px 16px 32px; }
   .chart-pair { grid-template-columns: 1fr; }
+  #map { height: 360px; }
   .field select { max-width: 160px; }
   table.users th:nth-child(4), table.users td:nth-child(4) { display: none; }
 }

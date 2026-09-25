@@ -9,7 +9,7 @@ from pathlib import Path
 import asyncpg
 from aiohttp import web
 
-from . import auth, queries
+from . import auth, queries, track
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ CFG = web.AppKey("cfg", dict)
 TZ_CACHE = web.AppKey("tz_cache", dict)
 
 PUBLIC_PATHS = {"/login", "/api/login", "/healthz"}
+OSM_TILES = "https://tile.openstreetmap.org"
 
 
 def _client_ip(request: web.Request) -> str:
@@ -38,10 +39,11 @@ async def security_headers(request: web.Request, handler):
     resp = await handler(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
-    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    # Правила OSM требуют Referer у запросов тайлов — отдаём только origin сайта
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     resp.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        f"default-src 'self'; img-src 'self' data: {OSM_TILES}; style-src 'self'; script-src 'self'; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     return resp
 
@@ -242,7 +244,8 @@ async def api_devices(request: web.Request) -> web.Response:
         return web.json_response(await queries.devices(conn))
 
 
-async def api_series(request: web.Request) -> web.Response:
+def _period_args(request: web.Request):
+    """device_id, period, date, fuel_slot из запроса; ValueError — неверные параметры."""
     q = request.query
     try:
         device_id = int(q["device_id"])
@@ -250,18 +253,40 @@ async def api_series(request: web.Request) -> web.Response:
         day = date.fromisoformat(q.get("date", date.today().isoformat()))
         fuel_slot = int(q.get("fuel_slot", request.app[CFG]["fuel_slot"]))
     except (KeyError, ValueError):
-        return _json_error(400, "Неверные параметры запроса")
+        raise ValueError
     if period not in queries.PERIODS or not 1 <= fuel_slot <= 16:
+        raise ValueError
+    return device_id, period, day, fuel_slot
+
+
+async def _timezone(request: web.Request, conn: asyncpg.Connection) -> str:
+    tz = request.query.get("tz", request.app[CFG]["tz"])
+    cache = request.app[TZ_CACHE]
+    if tz not in cache:
+        cache[tz] = await queries.valid_timezone(conn, tz)
+    return tz if cache[tz] else request.app[CFG]["tz"]
+
+
+async def api_series(request: web.Request) -> web.Response:
+    try:
+        device_id, period, day, fuel_slot = _period_args(request)
+    except ValueError:
         return _json_error(400, "Неверные параметры запроса")
-    tz = q.get("tz", request.app[CFG]["tz"])
     async with request.app[POOL].acquire() as conn:
-        cache = request.app[TZ_CACHE]
-        if tz not in cache:
-            cache[tz] = await queries.valid_timezone(conn, tz)
-        if not cache[tz]:
-            tz = request.app[CFG]["tz"]
+        tz = await _timezone(request, conn)
         data = await queries.series(conn, device_id=device_id, period=period, day=day,
                                     tz=tz, fuel_slot=fuel_slot)
+    return web.json_response(data)
+
+
+async def api_track(request: web.Request) -> web.Response:
+    try:
+        device_id, period, day, _ = _period_args(request)
+    except ValueError:
+        return _json_error(400, "Неверные параметры запроса")
+    async with request.app[POOL].acquire() as conn:
+        tz = await _timezone(request, conn)
+        data = await track.track(conn, device_id=device_id, period=period, day=day, tz=tz)
     return web.json_response(data)
 
 
@@ -285,6 +310,7 @@ def build_app(pool: asyncpg.Pool, *, tz: str, fuel_slot: int, secure_cookie: boo
         web.patch("/api/users/{uid:\\d+}", api_update_user),
         web.get("/api/devices", api_devices),
         web.get("/api/series", api_series),
+        web.get("/api/track", api_track),
         web.static("/static", STATIC, show_index=False),
     ])
     return app

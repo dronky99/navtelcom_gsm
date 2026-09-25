@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Мониторинг — Navtelecom</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -60,14 +61,37 @@
         <p class="empty" hidden></p>
       </article>
 
-      <article class="card" id="card-bucket">
+      <article class="card wide" id="card-bucket">
         <h2>3. Цикл работы ковша</h2><p class="sub">Указывается только время работы ковша, время простоя не отображается</p>
         <p class="empty">Раздел в разработке: источник данных о работе ковша пока не определён.</p>
       </article>
 
-      <article class="card" id="card-position">
-        <h2>4. Позиционирование</h2><p class="sub" data-sub></p>
-        <p class="empty">Раздел в разработке: здесь будет карта с треком за выбранную дату.</p>
+      <article class="card wide" id="card-position">
+        <div class="card-head">
+          <div>
+            <h2>4. Позиционирование</h2><p class="sub" data-sub></p>
+          </div>
+          <div class="map-toggles">
+            <label class="check"><input type="checkbox" id="show-stops" checked> Стоянки</label>
+            <label class="check"><input type="checkbox" id="show-events" checked> События</label>
+          </div>
+        </div>
+        <div class="map-wrap">
+          <div id="map" role="region" aria-label="Карта трека"></div>
+          <p class="map-note" id="map-note" hidden></p>
+        </div>
+        <div class="map-legend" aria-label="Легенда">
+          <span><i class="sw s0"></i>0–5 км/ч</span>
+          <span><i class="sw s1"></i>5–20</span>
+          <span><i class="sw s2"></i>20–40</span>
+          <span><i class="sw s3"></i>40–60</span>
+          <span><i class="sw s4"></i>&gt; 60</span>
+          <span><i class="sw gap"></i>разрыв данных</span>
+          <span><i class="dot stop"></i>стоянка</span>
+          <span><i class="dot event"></i>событие</span>
+          <span><i class="dot last"></i>последняя позиция</span>
+        </div>
+        <p class="empty" hidden></p>
       </article>
 
       <article class="card" id="card-power">
@@ -121,6 +145,7 @@
   </dialog>
 
   <script src="/static/vendor/chart.umd.min.js"></script>
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

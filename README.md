@@ -23,7 +23,8 @@
 
 - Python 3.9+, `asyncio`
 - [asyncpg](https://github.com/MagicStack/asyncpg), [pydantic](https://docs.pydantic.dev/) v2, [python-dotenv](https://github.com/theskumar/python-dotenv), [aiohttp](https://docs.aiohttp.org/)
-- [Chart.js](https://www.chartjs.org/) 4.5 (лежит в `web/static/vendor`, внешние CDN не нужны)
+- [Chart.js](https://www.chartjs.org/) 4.5 и [Leaflet](https://leafletjs.com/) 1.9.4 (лежат в `web/static/vendor`, внешние CDN не нужны)
+- подложка карты — тайлы OpenStreetMap (`tile.openstreetmap.org`), грузятся браузером пользователя
 - PostgreSQL 13+
 - systemd
 
@@ -89,7 +90,7 @@ sudo systemctl enable --now navtelecom-web
 | 1 | Моточасы | поле 37 (датчик работы), иначе 67 (CAN) или 205 |
 | 2 | Расход топлива: накопительный и моментальный (л/ч) | поле 54 (CAN) или BLE-расходомер `fs1` |
 | 3 | Цикл работы ковша (только время работы, простой не отображается) | пока заглушка |
-| 4 | Позиционирование | пока заглушка (будет карта с треком) |
+| 4 | Позиционирование | карта OpenStreetMap: трек по скорости, стоянки, события, последняя позиция |
 | 5 | Напряжение основного и резервного питания | поля 19, 20 |
 | 6 | Уровень GSM | поле 7 |
 | 7 | Уровень топлива Escort TD-BLE | слот цифрового ДУТ `WEB_FUEL_SLOT` (по умолчанию №1) |
