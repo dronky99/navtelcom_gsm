@@ -153,9 +153,12 @@ class Session:
                 await tel_store.insert_rows(conn, self.device_id, raw_id, rows)
                 await dev_store.touch(conn, self.device_id)
         log.debug("%s: ~%s with %d record(s)", self.tag, pkt.type, len(rows))
+        # Время терминала «сейчас» содержат запись текущего состояния (№0, 0xFF00)
+        # и запись R_A (0xA002), которую терминал создаёт в ответ на *?A
         await self._check_clock([r for r in pkt.records
-                                 if r.get("msg_number") == 0
-                                 and r.get("event_code") == C.EVENT_CURRENT_STATE])
+                                 if (r.get("msg_number") == 0
+                                     and r.get("event_code") == C.EVENT_CURRENT_STATE)
+                                 or r.get("event_code") == C.EVENT_STATE_REQUEST])
         if pkt.type == "A":
             return builder.ack_archive(pkt.count or 0)
         if pkt.type == "T":
