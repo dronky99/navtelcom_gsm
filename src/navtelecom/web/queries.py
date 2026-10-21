@@ -14,6 +14,11 @@ PERIODS = {
 }
 
 U32_NONE = 4294967295
+
+# Escort DU-BLE через пользовательские параметры терминала
+DU_ANGLE = "user_2u_1"     # угол наклона, градусы 0…180 (32768 — нет данных)
+DU_BATTERY = "user_1u_1"   # напряжение батареи датчика, 0,1 В (255 — нет данных)
+DU_BT = "user_1u_2"        # состояние Bluetooth: 1 — на связи, 0 — нет
 DUT_ERROR_MIN = 65500     # 65500..65535 — коды ошибок цифрового ДУТ (Приложение Д)
 
 _SERIES_SQL = """
@@ -40,6 +45,8 @@ WITH bounds AS (
            (t.params->>'as2')::double precision AS tilt2,
            (t.params->>'as3')::double precision AS tilt3,
            (t.params->>'as4')::double precision AS tilt4,
+           CASE WHEN (t.params->>'{du_angle}')::int BETWEEN 0 AND 180
+                THEN (t.params->>'{du_angle}')::int END AS du_angle,
            t.valid_nav
     FROM telemetry t, per
     WHERE t.device_id = $1 AND t.recorded_at >= per.s AND t.recorded_at < per.e
@@ -53,9 +60,28 @@ SELECT b::bigint AS b, count(*) AS n,
        avg(pwr_int_v) AS pwr_int_v, min(pwr_int_v) AS pwr_int_min, max(pwr_int_v) AS pwr_int_max,
        avg(gsm) AS gsm, avg(fuel_lvl) AS fuel_lvl, avg(fuel_temp) AS fuel_temp,
        avg(tilt1) AS tilt1, avg(tilt2) AS tilt2, avg(tilt3) AS tilt3, avg(tilt4) AS tilt4,
+       max(du_angle) AS du_angle,
        count(*) FILTER (WHERE valid_nav) AS nav_points
 FROM r GROUP BY b ORDER BY b
-""".format(u32=U32_NONE, dut_err=DUT_ERROR_MIN)
+""".format(u32=U32_NONE, dut_err=DUT_ERROR_MIN, du_angle=DU_ANGLE)
+
+# Состояние датчика DU-BLE на конец периода: последние известные значения
+_DU_STATE_SQL = """
+WITH per AS (
+    SELECT (date_trunc($2, $3::date::timestamp) + $5::text::interval) AT TIME ZONE $4 AS e
+)
+SELECT
+  (SELECT row(extract(epoch FROM t.recorded_at)::bigint, (t.params->>'{bat}')::int)
+     FROM telemetry t, per
+    WHERE t.device_id = $1 AND t.recorded_at < per.e AND t.packet_type IN ('A', 'T', 'C', 'Q')
+      AND (t.params->>'{bat}')::int BETWEEN 1 AND 254
+    ORDER BY t.recorded_at DESC LIMIT 1) AS bat,
+  (SELECT row(extract(epoch FROM t.recorded_at)::bigint, (t.params->>'{bt}')::int)
+     FROM telemetry t, per
+    WHERE t.device_id = $1 AND t.recorded_at < per.e AND t.packet_type IN ('A', 'T', 'C', 'Q')
+      AND t.params ? '{bt}'
+    ORDER BY t.recorded_at DESC LIMIT 1) AS bt
+""".format(bat=DU_BATTERY, bt=DU_BT)
 
 _BOUNDS_SQL = """
 SELECT extract(epoch FROM date_trunc($2, $1::date::timestamp) AT TIME ZONE $3)::bigint AS s,
@@ -131,6 +157,17 @@ async def series(conn: asyncpg.Connection, *, device_id: int, period: str, day: 
 
     tilt = {f"as{i}": _series(rows, f"tilt{i}", 1) for i in range(1, 5)}
     tilt = {k: v for k, v in tilt.items() if v}
+    du = _series(rows, "du_angle", 0)
+    if du:
+        tilt = {"du": du, **tilt}
+
+    st = await conn.fetchrow(_DU_STATE_SQL, device_id, unit, day, tz, length)
+    sensor = {
+        "battery_v": None if st["bat"] is None else round(st["bat"][1] / 10.0, 1),
+        "battery_t": None if st["bat"] is None else st["bat"][0] * 1000,
+        "bt_online": None if st["bt"] is None else st["bt"][1] == 1,
+        "bt_t": None if st["bt"] is None else st["bt"][0] * 1000,
+    }
 
     return {
         "period": {"start": b["s"] * 1000, "end": b["e"] * 1000, "step_sec": step,
@@ -150,6 +187,7 @@ async def series(conn: asyncpg.Connection, *, device_id: int, period: str, day: 
         "fuel_level": {"slot": fuel_slot, "level": _series(rows, "fuel_lvl", 1),
                        "temp": _series(rows, "fuel_temp", 1)},
         "tilt": tilt,
+        "tilt_sensor": sensor,
     }
 
 

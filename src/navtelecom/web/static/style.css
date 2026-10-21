@@ -172,6 +172,14 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 }
 .card.is-empty .chart, .card.is-empty .chart-pair { display: none; }
 
+/* ---------- состояние датчика ---------- */
+.sensor-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 0 0 10px; font-size: 13px; }
+.state-label { color: var(--muted); }
+.state-item b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.state-item b.on { color: var(--ok); }
+.state-item b.off { color: var(--danger); }
+.state-time { font-size: 12px; }
+
 /* ---------- карта ---------- */
 .card.wide { grid-column: 1 / -1; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }

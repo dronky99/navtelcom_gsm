@@ -111,6 +111,11 @@
 
       <article class="card" id="card-tilt">
         <h2>8. Углы наклона — Escort DU-BLE</h2><p class="sub">Градусы, 0…180°</p>
+        <div class="sensor-state" id="tilt-state" aria-live="polite">
+          <span class="state-item"><span class="state-label">Батарея датчика</span> <b id="tilt-bat">—</b></span>
+          <span class="state-item"><span class="state-label">Bluetooth</span> <b id="tilt-bt">—</b></span>
+          <span class="state-time muted" id="tilt-state-time"></span>
+        </div>
         <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
       </article>
     </section>

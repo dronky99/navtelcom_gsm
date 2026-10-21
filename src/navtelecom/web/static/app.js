@@ -178,16 +178,34 @@ function render(d) {
     ], p, { y: { min: 0 }, y2: {} });
   } else setEmpty("card-fuellevel", `Нет данных от датчика в слоте ДУТ №${d.fuel_level.slot} за период`);
 
-  // 8. Углы наклона (Escort DU-BLE → пользовательские параметры as1..as4)
+  // 8. Углы наклона (Escort DU-BLE → пользовательский параметр user_2u_1; as1..as4 — штатные поля)
   const tl = document.getElementById("card-tilt");
+  renderTiltSensor(d.tilt_sensor);
   const keys = Object.keys(d.tilt);
   if (keys.length) {
     setEmpty("card-tilt", null);
-    const colors = [cssVar("--s1"), cssVar("--s2"), cssVar("--s3"), cssVar("--s4")];
-    drawChart("tilt", $("canvas", tl), keys.map((k, i) => ds(`Датчик ${k.slice(2)}, °`, d.tilt[k], colors[i])), p);
+    const colors = [cssVar("--s1"), cssVar("--s2"), cssVar("--s3"), cssVar("--s4"), cssVar("--s1")];
+    const name = (k) => (k === "du" ? "Угол наклона, °" : `Датчик ${k.slice(2)}, °`);
+    drawChart("tilt", $("canvas", tl),
+      keys.map((k, i) => ds(name(k), d.tilt[k], colors[i], { pointRadius: 3, tension: 0 })), p, {
+        y: { min: 0, max: 180, ticks: { stepSize: 30 } },
+        label: (c) => `${c.dataset.label.replace(", °", "")}: ${fmt(c.parsed.y, 0)}°` + (p.kind === "day" ? "" : " (макс. за интервал)"),
+      });
   } else {
-    setEmpty("card-tilt", "Данных нет: нужно сопоставить пользовательские параметры терминала с каналами as1…as4 датчика.");
+    setEmpty("card-tilt", "За период нет данных об угле наклона от датчика.");
   }
+}
+
+function renderTiltSensor(s) {
+  const bat = $("#tilt-bat"), bt = $("#tilt-bt"), time = $("#tilt-state-time");
+  bat.textContent = s && s.battery_v !== null ? `${fmt(s.battery_v, 1)} В` : "нет данных";
+  bt.classList.remove("on", "off");
+  if (s && s.bt_online !== null) {
+    bt.textContent = s.bt_online ? "на связи" : "нет связи";
+    bt.classList.add(s.bt_online ? "on" : "off");
+  } else bt.textContent = "нет данных";
+  const t = Math.max((s && s.battery_t) || 0, (s && s.bt_t) || 0);
+  time.textContent = t ? `по данным на ${tooltipDate.format(new Date(t))}` : "";
 }
 
 // ---------------------------------------------------------------- 4. карта
