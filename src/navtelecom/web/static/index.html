@@ -67,6 +67,20 @@
             <h2>3. Цикл работы ковша</h2><p class="sub">Указывается только время работы ковша, время простоя не отображается</p>
           </div>
           <form class="bucket-form" id="bucket-form" novalidate>
+            <label>Производительность, м³/ч
+              <input id="bucket-rate" type="number" inputmode="decimal" min="0.1" max="10000" step="0.1" placeholder="напр. 40">
+            </label>
+            <button type="submit" class="primary" id="bucket-save" hidden>Сохранить</button>
+            <span class="form-msg" id="bucket-msg" role="status"></span>
+          </form>
+        </div>
+        <div class="bucket-kpis">
+          <div class="kpi"><span class="kpi-label">Время работы ковша</span><span class="kpi-value" id="bucket-time">—</span><span class="kpi-note">пока статус датчика — «сработка»</span></div>
+          <div class="kpi"><span class="kpi-label">Объём за период</span><span class="kpi-value" id="bucket-vol">—</span><span class="kpi-note" id="bucket-formula"></span></div>
+          <div class="kpi"><span class="kpi-label">Статус датчика</span><span class="kpi-value" id="bucket-status">—</span><span class="kpi-note" id="bucket-status-t"></span></div>
+        </div>
+        <!-- ОТКЛЮЧЕНО: расчёт по счётчику циклов user_2u_2 (объём ковша × коэф. наполнения × циклы)
+          <form class="bucket-form" id="bucket-form" novalidate>
             <label>Объём ковша, м³
               <input id="bucket-volume" type="number" inputmode="decimal" min="0.01" max="50" step="0.01" placeholder="напр. 1,5">
             </label>
@@ -82,6 +96,7 @@
           <div class="kpi"><span class="kpi-label">Объём за период</span><span class="kpi-value" id="bucket-vol">—</span><span class="kpi-note" id="bucket-formula"></span></div>
           <div class="kpi"><span class="kpi-label">Показание счётчика</span><span class="kpi-value" id="bucket-counter">—</span><span class="kpi-note" id="bucket-counter-t"></span></div>
         </div>
+        -->
         <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
       </article>
 

@@ -182,6 +182,8 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 .bucket-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0; }
 .bucket-kpis .kpi { background: var(--bg); }
 .kpi-note { color: var(--muted); font-size: 12px; }
+.kpi-value.on { color: var(--ok); }
+.kpi-value.off { color: var(--muted); }
 
 /* ---------- состояние датчика ---------- */
 .sensor-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 0 0 10px; font-size: 13px; }

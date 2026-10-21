@@ -146,8 +146,8 @@ function render(d) {
     setEmpty("card-fuel", "Нет данных о расходе топлива за период. Источник: CAN-шина или расходомер — сейчас не подключены.");
   }
 
-  // 3. Цикл работы ковша
-  renderBucket(d.bucket_cycles, p);
+  // 3. Цикл работы ковша — время работы по статусу датчика (расчёт по счётчику циклов отключён)
+  renderBucket(d.bucket_work, p);
 
   // 5. Питание
   const pw = document.getElementById("card-power");
@@ -210,7 +210,105 @@ function renderTiltSensor(s) {
   time.textContent = t ? `по данным на ${tooltipDate.format(new Date(t))}` : "";
 }
 
-// ---------------------------------------------------------------- 3. ковш
+// ---------------------------------------------------------------- 3. ковш: время работы
+// Время работы — пока статус датчика (user_4u_1) показывает сработку.
+// Объём = время работы, ч × производительность, м³/ч (пересчитывается сразу при вводе).
+let bucketData = null;
+const hourFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
+
+function num(v) { const x = parseFloat(String(v).replace(",", ".")); return Number.isFinite(x) && x > 0 ? x : null; }
+function bucketRate() { return num($("#bucket-rate").value); }
+function fmtDuration(sec) {
+  const m = Math.round(sec / 60), h = Math.floor(m / 60);
+  return h ? `${h} ч ${String(m % 60).padStart(2, "0")} мин` : `${m} мин`;
+}
+function workVolume(sec) {
+  const r = bucketRate();
+  return r && sec !== null && sec !== undefined ? (sec / 3600) * r : null;
+}
+function binRange(i) {
+  const [s, e] = bucketData.ranges[i];
+  if (bucketData.bin === "hour") return `${dayFmt.format(new Date(s))}, ${hourFmt.format(new Date(s))}–${hourFmt.format(new Date(e))}`;
+  if (bucketData.bin === "day") return dayFmt.format(new Date(s));
+  return `${dayFmt.format(new Date(s))}–${dayFmt.format(new Date(e - 1))}`;
+}
+
+function renderBucket(b, p) {
+  bucketData = b;
+  const card = document.getElementById("card-bucket");
+  $("#bucket-rate").value = b.productivity_m3h ?? "";
+  $("#bucket-msg").textContent = "";
+  $("#bucket-msg").className = "form-msg";
+  updateBucketKpi();
+  if (b.has_data) {
+    setEmpty("card-bucket", null);
+    const inHours = b.bin !== "hour";      // день — минуты в часе, месяц/квартал — часы
+    drawChart("bucket", $("canvas", card), [ds(`Работа ковша, ${inHours ? "ч" : "мин"}`,
+      b.bins.map(([x, sec]) => [x, inHours ? sec / 3600 : sec / 60]), cssVar("--s1"), {
+        type: "bar", borderWidth: 0, barPercentage: 0.9, categoryPercentage: 1,
+      })], p, {
+      y: inHours ? { min: 0 } : { min: 0, max: 60, ticks: { stepSize: 10 } },
+      title: (items) => (items.length ? binRange(items[0].dataIndex) : ""),
+      label: (c) => {
+        const sec = b.bins[c.dataIndex][1];
+        const vol = workVolume(sec);
+        return `Работа: ${fmtDuration(sec)}` + (vol !== null ? ` · ≈ ${fmt(vol, 1)} м³` : "");
+      },
+    });
+  } else {
+    setEmpty("card-bucket", "За период нет данных о статусе датчика (параметр user_4u_1).");
+  }
+}
+
+function updateBucketKpi() {
+  const b = bucketData;
+  if (!b) return;
+  const r = bucketRate();
+  $("#bucket-time").textContent = b.has_data ? fmtDuration(b.work_sec) : "—";
+  const vol = b.has_data ? workVolume(b.work_sec) : null;
+  $("#bucket-vol").textContent = vol === null ? "—" : `${fmt(vol, 1)} м³`;
+  $("#bucket-formula").textContent = r
+    ? `${b.has_data ? fmt(b.work_sec / 3600, 2) : "время"} ч × ${fmt(r, 1)} м³/ч`
+    : "Укажите производительность для расчёта";
+  const st = b.status, el = $("#bucket-status");
+  el.classList.remove("on", "off");
+  if (st && st.on !== null) {
+    el.textContent = st.on ? "сработка" : "нет сработки";
+    el.classList.add(st.on ? "on" : "off");
+  } else el.textContent = "нет данных";
+  $("#bucket-status-t").textContent = st && st.t ? `на ${tooltipDate.format(new Date(st.t))}` : "";
+}
+
+$("#bucket-rate").addEventListener("input", () => {
+  const msg = $("#bucket-msg");
+  msg.textContent = state.me && state.me.is_superuser ? "Не сохранено" : "";
+  msg.className = "form-msg";
+  updateBucketKpi();
+});
+
+$("#bucket-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("#bucket-msg");
+  const r = bucketRate();
+  msg.className = "form-msg";
+  if (!r || r > 10000) {
+    msg.textContent = "Производительность — от 0 до 10 000 м³/ч";
+    msg.classList.add("error");
+    return;
+  }
+  try {
+    await api(`/api/devices/${state.device}/bucket`, { method: "PUT", body: JSON.stringify({ productivity_m3h: r }) });
+    if (bucketData) bucketData.productivity_m3h = r;
+    msg.textContent = "Сохранено";
+    msg.classList.add("ok");
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.classList.add("error");
+  }
+});
+
+/* ОТКЛЮЧЕНО: расчёт по счётчику циклов user_2u_2 (циклы × объём ковша × коэф. наполнения)
 let bucketData = null;
 const hourFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
@@ -293,6 +391,7 @@ $("#bucket-form").addEventListener("submit", async (e) => {
     msg.classList.add("error");
   }
 });
+*/
 
 // ---------------------------------------------------------------- 4. карта
 const SPEED_BINS = [

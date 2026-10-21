@@ -295,25 +295,46 @@ async def api_track(request: web.Request) -> web.Response:
 
 
 async def api_device_bucket(request: web.Request) -> web.Response:
-    """Параметры ковша терминала: объём, м³, и коэффициент наполнения (только администратор)."""
+    """Производительность ковша терминала, м³/ч — для расчёта объёма по времени работы (только администратор)."""
     _require_superuser(request)
     did = int(request.match_info["did"])
     data = await _body(request)
     try:
-        volume = float(data["volume_m3"])
-        fill = float(data["fill_factor"])
+        rate = float(data["productivity_m3h"])
     except (KeyError, TypeError, ValueError):
-        return _json_error(400, "Неверные параметры ковша")
-    if not (0 < volume <= 50 and 0 < fill <= 2):
-        return _json_error(400, "Объём ковша — от 0 до 50 м³, коэффициент наполнения — от 0 до 2")
+        return _json_error(400, "Неверная производительность")
+    if not 0 < rate <= 10000:
+        return _json_error(400, "Производительность — от 0 до 10 000 м³/ч")
     async with request.app[POOL].acquire() as conn:
         res = await conn.execute(
-            "UPDATE devices SET bucket_volume_m3 = $2, bucket_fill_factor = $3 WHERE id = $1",
-            did, volume, fill)
+            "UPDATE devices SET bucket_productivity_m3h = $2 WHERE id = $1", did, rate)
     if res.endswith(" 0"):
         return _json_error(404, "Терминал не найден")
-    log.info("bucket params device=%s: %.3f m3 x %.2f by %s", did, volume, fill, request["user"]["username"])
+    log.info("bucket productivity device=%s: %.2f m3/h by %s", did, rate, request["user"]["username"])
     return web.json_response({"ok": True})
+
+
+# ОТКЛЮЧЕНО: параметры ковша для расчёта по счётчику циклов (объём ковша и коэффициент наполнения)
+# async def api_device_bucket_cycles(request: web.Request) -> web.Response:
+#     """Параметры ковша терминала: объём, м³, и коэффициент наполнения (только администратор)."""
+#     _require_superuser(request)
+#     did = int(request.match_info["did"])
+#     data = await _body(request)
+#     try:
+#         volume = float(data["volume_m3"])
+#         fill = float(data["fill_factor"])
+#     except (KeyError, TypeError, ValueError):
+#         return _json_error(400, "Неверные параметры ковша")
+#     if not (0 < volume <= 50 and 0 < fill <= 2):
+#         return _json_error(400, "Объём ковша — от 0 до 50 м³, коэффициент наполнения — от 0 до 2")
+#     async with request.app[POOL].acquire() as conn:
+#         res = await conn.execute(
+#             "UPDATE devices SET bucket_volume_m3 = $2, bucket_fill_factor = $3 WHERE id = $1",
+#             did, volume, fill)
+#     if res.endswith(" 0"):
+#         return _json_error(404, "Терминал не найден")
+#     log.info("bucket params device=%s: %.3f m3 x %.2f by %s", did, volume, fill, request["user"]["username"])
+#     return web.json_response({"ok": True})
 
 
 # --------------------------------------------------------------------------- сборка
