@@ -19,6 +19,13 @@ U32_NONE = 4294967295
 DU_ANGLE = "user_2u_1"     # угол наклона, градусы 0…180 (32768 — нет данных)
 DU_BATTERY = "user_1u_1"   # напряжение батареи датчика, 0,1 В (255 — нет данных)
 DU_BT = "user_1u_2"        # состояние Bluetooth: 1 — на связи, 0 — нет
+
+# Цикл работы ковша: накопительный счётчик сработок датчика (программа ComplexEvents)
+BUCKET_COUNTER = "user_2u_2"
+COUNTER_NONE = 65535        # «нет данных»
+COUNTER_MAX_JUMP = 1000     # прирост больше этого между соседними записями — сбой, не циклы
+COUNTER_RESET_DROP = 10     # падение до 0 или на столько и больше — сброс/переполнение счётчика
+BUCKET_BINS = {"day": "hour", "month": "day", "quarter": "week"}
 DUT_ERROR_MIN = 65500     # 65500..65535 — коды ошибок цифрового ДУТ (Приложение Д)
 
 _SERIES_SQL = """
@@ -65,6 +72,38 @@ SELECT b::bigint AS b, count(*) AS n,
 FROM r GROUP BY b ORDER BY b
 """.format(u32=U32_NONE, dut_err=DUT_ERROR_MIN, du_angle=DU_ANGLE)
 
+# Значения счётчика циклов за период + последнее значение перед периодом (точка отсчёта)
+_BUCKET_SQL = """
+WITH per AS (
+    SELECT date_trunc($3, $2::date::timestamp) AT TIME ZONE $4 AS s,
+           (date_trunc($3, $2::date::timestamp) + $5::text::interval) AT TIME ZONE $4 AS e
+), c AS (
+    SELECT t.recorded_at, t.msg_number, (t.params->>'{cnt}')::int AS v
+    FROM telemetry t, per
+    WHERE t.device_id = $1 AND t.recorded_at >= per.s AND t.recorded_at < per.e
+      AND t.packet_type IN ('A', 'T', 'C', 'Q') AND t.params ? '{cnt}'
+    UNION ALL
+    (SELECT t.recorded_at, t.msg_number, (t.params->>'{cnt}')::int
+     FROM telemetry t, per
+     WHERE t.device_id = $1 AND t.recorded_at < per.s
+       AND t.packet_type IN ('A', 'T', 'C', 'Q') AND t.params ? '{cnt}'
+     ORDER BY t.recorded_at DESC LIMIT 1)
+)
+SELECT extract(epoch FROM recorded_at)::bigint AS ts,
+       extract(epoch FROM date_trunc($6, recorded_at AT TIME ZONE $4) AT TIME ZONE $4)::bigint AS bin,
+       v
+FROM c WHERE v <> {none}
+ORDER BY recorded_at, msg_number
+""".format(cnt=BUCKET_COUNTER, none=COUNTER_NONE)
+
+# Интервалы гистограммы циклов: час / сутки / неделя
+_BINS_SQL = """
+SELECT extract(epoch FROM g AT TIME ZONE $3)::bigint AS bin
+FROM generate_series(date_trunc($4, date_trunc($2, $1::date::timestamp)),
+                     date_trunc($2, $1::date::timestamp) + $5::text::interval - interval '1 second',
+                     ('1 ' || $4)::interval) AS g
+"""
+
 # Состояние датчика DU-BLE на конец периода: последние известные значения
 _DU_STATE_SQL = """
 WITH per AS (
@@ -110,6 +149,66 @@ def _counter(rows, key: str, scale: float = 1.0) -> Dict[str, Any]:
         "total": _r(total),
         "last": _r(pts[-1][1]) if pts else None,
     }
+
+
+def cycle_increments(points) -> List[tuple]:
+    """[(ts, значение счётчика)] по времени → [(индекс точки, прирост циклов)].
+
+    Первая точка — точка отсчёта. Небольшое падение (запоздавшая запись) пропускается,
+    падение до 0 или на COUNTER_RESET_DROP и больше — сброс/переполнение: считаем от нуля.
+    Скачок больше COUNTER_MAX_JUMP — сбой: новая точка отсчёта без циклов.
+    """
+    out: List[tuple] = []
+    prev = None
+    for i, (_, v) in enumerate(points):
+        if prev is None:
+            prev = v
+            continue
+        d = v - prev
+        if 0 <= d <= COUNTER_MAX_JUMP:
+            if d:
+                out.append((i, d))
+            prev = v
+        elif d > COUNTER_MAX_JUMP:
+            prev = v
+        elif v == 0 or -d >= COUNTER_RESET_DROP:
+            if 0 < v <= COUNTER_MAX_JUMP:
+                out.append((i, v))
+            prev = v
+    return out
+
+
+async def bucket_cycles(conn: asyncpg.Connection, *, device_id: int, period: str, day: date,
+                        tz: str, start: int, end: int) -> Dict[str, Any]:
+    """Циклы ковша за период по счётчику BUCKET_COUNTER, по интервалам; параметры ковша терминала."""
+    unit, length, _ = PERIODS[period]
+    bin_unit = BUCKET_BINS[period]
+    rows = await conn.fetch(_BUCKET_SQL, device_id, day, unit, tz, length, bin_unit)
+    cfg = await conn.fetchrow(
+        "SELECT bucket_volume_m3, bucket_fill_factor FROM devices WHERE id = $1", device_id)
+    in_period = [r for r in rows if r["ts"] >= start]
+    res: Dict[str, Any] = {
+        "source": BUCKET_COUNTER, "bin": bin_unit, "has_data": bool(in_period),
+        "total": None, "bins": [], "ranges": [],
+        "counter": rows[-1]["v"] if rows else None,
+        "counter_t": rows[-1]["ts"] * 1000 if rows else None,
+        "volume_m3": cfg["bucket_volume_m3"] if cfg else None,
+        "fill_factor": cfg["bucket_fill_factor"] if cfg else 1.0,
+    }
+    if not in_period:
+        return res
+    bins = [r["bin"] for r in await conn.fetch(_BINS_SQL, day, unit, tz, bin_unit, length)]
+    counts = dict.fromkeys(bins, 0)
+    for i, inc in cycle_increments([(r["ts"], r["v"]) for r in rows]):
+        if rows[i]["ts"] >= start:
+            counts[rows[i]["bin"]] = counts.get(rows[i]["bin"], 0) + inc
+    edges = [max(b, start) for b in bins] + [end]
+    for k, b in enumerate(bins):
+        s0, e0 = edges[k], edges[k + 1]
+        res["bins"].append([(s0 + e0) * 500, counts[b]])
+        res["ranges"].append([s0 * 1000, e0 * 1000])
+    res["total"] = sum(counts.values())
+    return res
 
 
 def _series(rows, key: str, nd: int = 3) -> List[list]:
@@ -175,7 +274,8 @@ async def series(conn: asyncpg.Connection, *, device_id: int, period: str, day: 
         "records": sum(r["n"] for r in rows),
         "motohours": motohours,
         "fuel_consumption": fuel,
-        "bucket_cycles": None,
+        "bucket_cycles": await bucket_cycles(conn, device_id=device_id, period=period, day=day,
+                                             tz=tz, start=b["s"], end=b["e"]),
         "position": {"points_with_fix": sum(r["nav_points"] for r in rows)},
         "power": {
             "ext": _series(rows, "pwr_ext_v"), "ext_min": _series(rows, "pwr_ext_min"),

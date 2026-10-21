@@ -294,6 +294,28 @@ async def api_track(request: web.Request) -> web.Response:
     return web.json_response(data)
 
 
+async def api_device_bucket(request: web.Request) -> web.Response:
+    """Параметры ковша терминала: объём, м³, и коэффициент наполнения (только администратор)."""
+    _require_superuser(request)
+    did = int(request.match_info["did"])
+    data = await _body(request)
+    try:
+        volume = float(data["volume_m3"])
+        fill = float(data["fill_factor"])
+    except (KeyError, TypeError, ValueError):
+        return _json_error(400, "Неверные параметры ковша")
+    if not (0 < volume <= 50 and 0 < fill <= 2):
+        return _json_error(400, "Объём ковша — от 0 до 50 м³, коэффициент наполнения — от 0 до 2")
+    async with request.app[POOL].acquire() as conn:
+        res = await conn.execute(
+            "UPDATE devices SET bucket_volume_m3 = $2, bucket_fill_factor = $3 WHERE id = $1",
+            did, volume, fill)
+    if res.endswith(" 0"):
+        return _json_error(404, "Терминал не найден")
+    log.info("bucket params device=%s: %.3f m3 x %.2f by %s", did, volume, fill, request["user"]["username"])
+    return web.json_response({"ok": True})
+
+
 # --------------------------------------------------------------------------- сборка
 def build_app(pool: asyncpg.Pool, *, tz: str, fuel_slot: int, secure_cookie: bool) -> web.Application:
     app = web.Application(middlewares=[security_headers, auth_middleware], client_max_size=64 * 1024)
@@ -315,6 +337,7 @@ def build_app(pool: asyncpg.Pool, *, tz: str, fuel_slot: int, secure_cookie: boo
         web.get("/api/devices", api_devices),
         web.get("/api/series", api_series),
         web.get("/api/track", api_track),
+        web.put("/api/devices/{did:\\d+}/bucket", api_device_bucket),
         web.static("/static", STATIC, show_index=False),
     ])
     return app

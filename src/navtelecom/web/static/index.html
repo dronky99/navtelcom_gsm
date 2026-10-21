@@ -62,8 +62,27 @@
       </article>
 
       <article class="card wide" id="card-bucket">
-        <h2>3. Цикл работы ковша</h2><p class="sub">Указывается только время работы ковша, время простоя не отображается</p>
-        <p class="empty">Раздел в разработке: источник данных о работе ковша пока не определён.</p>
+        <div class="card-head">
+          <div>
+            <h2>3. Цикл работы ковша</h2><p class="sub">Указывается только время работы ковша, время простоя не отображается</p>
+          </div>
+          <form class="bucket-form" id="bucket-form" novalidate>
+            <label>Объём ковша, м³
+              <input id="bucket-volume" type="number" inputmode="decimal" min="0.01" max="50" step="0.01" placeholder="напр. 1,5">
+            </label>
+            <label>Коэф. наполнения
+              <input id="bucket-fill" type="number" inputmode="decimal" min="0.05" max="2" step="0.05">
+            </label>
+            <button type="submit" class="primary" id="bucket-save" hidden>Сохранить</button>
+            <span class="form-msg" id="bucket-msg" role="status"></span>
+          </form>
+        </div>
+        <div class="bucket-kpis">
+          <div class="kpi"><span class="kpi-label">Циклов за период</span><span class="kpi-value" id="bucket-cycles">—</span></div>
+          <div class="kpi"><span class="kpi-label">Объём за период</span><span class="kpi-value" id="bucket-vol">—</span><span class="kpi-note" id="bucket-formula"></span></div>
+          <div class="kpi"><span class="kpi-label">Показание счётчика</span><span class="kpi-value" id="bucket-counter">—</span><span class="kpi-note" id="bucket-counter-t"></span></div>
+        </div>
+        <div class="chart"><canvas></canvas></div><p class="empty" hidden></p>
       </article>
 
       <article class="card wide" id="card-position">

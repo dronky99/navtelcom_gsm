@@ -67,7 +67,7 @@ function drawChart(key, canvas, datasets, period, yOpts = {}) {
       },
       grid: { color: grid },
     },
-    y: { ticks: { color: text }, grid: { color: grid }, ...yOpts.y },
+    y: { grid: { color: grid }, ...yOpts.y, ticks: { color: text, ...(yOpts.y && yOpts.y.ticks) } },
   };
   if (yOpts.y2) scales.y2 = { position: "right", ticks: { color: text }, grid: { drawOnChartArea: false }, ...yOpts.y2 };
   charts[key] = new Chart(canvas, {
@@ -80,7 +80,7 @@ function drawChart(key, canvas, datasets, period, yOpts = {}) {
         legend: { display: datasets.length > 1, labels: { color: text, boxWidth: 12 } },
         tooltip: {
           callbacks: {
-            title: (items) => items.length ? tooltipDate.format(new Date(items[0].parsed.x)) : "",
+            title: yOpts.title || ((items) => items.length ? tooltipDate.format(new Date(items[0].parsed.x)) : ""),
             label: yOpts.label || ((c) => `${c.dataset.label}: ${fmt(c.parsed.y, 2)}`),
           },
         },
@@ -146,6 +146,8 @@ function render(d) {
     setEmpty("card-fuel", "Нет данных о расходе топлива за период. Источник: CAN-шина или расходомер — сейчас не подключены.");
   }
 
+  // 3. Цикл работы ковша
+  renderBucket(d.bucket_cycles, p);
 
   // 5. Питание
   const pw = document.getElementById("card-power");
@@ -207,6 +209,90 @@ function renderTiltSensor(s) {
   const t = Math.max((s && s.battery_t) || 0, (s && s.bt_t) || 0);
   time.textContent = t ? `по данным на ${tooltipDate.format(new Date(t))}` : "";
 }
+
+// ---------------------------------------------------------------- 3. ковш
+let bucketData = null;
+const hourFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
+
+function num(v) { const x = parseFloat(String(v).replace(",", ".")); return Number.isFinite(x) && x > 0 ? x : null; }
+function bucketParams() { return { v: num($("#bucket-volume").value), f: num($("#bucket-fill").value) }; }
+function bucketVolume(n) {
+  const { v, f } = bucketParams();
+  return v && f && n !== null && n !== undefined ? n * v * f : null;
+}
+function binRange(i) {
+  const [s, e] = bucketData.ranges[i];
+  if (bucketData.bin === "hour") return `${dayFmt.format(new Date(s))}, ${hourFmt.format(new Date(s))}–${hourFmt.format(new Date(e))}`;
+  if (bucketData.bin === "day") return dayFmt.format(new Date(s));
+  return `${dayFmt.format(new Date(s))}–${dayFmt.format(new Date(e - 1))}`;
+}
+
+function renderBucket(b, p) {
+  bucketData = b;
+  const card = document.getElementById("card-bucket");
+  $("#bucket-volume").value = b.volume_m3 ?? "";
+  $("#bucket-fill").value = b.fill_factor ?? 1;
+  $("#bucket-msg").textContent = "";
+  updateBucketKpi();
+  if (b.has_data) {
+    setEmpty("card-bucket", null);
+    drawChart("bucket", $("canvas", card), [ds("Циклов", b.bins, cssVar("--s1"), {
+      type: "bar", borderWidth: 0, barPercentage: 0.9, categoryPercentage: 1,
+    })], p, {
+      y: { min: 0, ticks: { precision: 0 } },
+      title: (items) => (items.length ? binRange(items[0].dataIndex) : ""),
+      label: (c) => {
+        const vol = bucketVolume(c.parsed.y);
+        return `Циклов: ${c.parsed.y}` + (vol !== null ? ` · ≈ ${fmt(vol, 2)} м³` : "");
+      },
+    });
+  } else {
+    setEmpty("card-bucket", "За период нет данных счётчика циклов ковша (параметр user_2u_2).");
+  }
+}
+
+function updateBucketKpi() {
+  const b = bucketData;
+  if (!b) return;
+  const { v, f } = bucketParams();
+  $("#bucket-cycles").textContent = b.has_data ? b.total.toLocaleString("ru-RU") : "—";
+  const vol = b.has_data ? bucketVolume(b.total) : null;
+  $("#bucket-vol").textContent = vol === null ? "—" : `${fmt(vol, 2)} м³`;
+  $("#bucket-formula").textContent = v && f
+    ? `${b.has_data ? b.total.toLocaleString("ru-RU") : "циклы"} × ${fmt(v, 2)} м³ × ${fmt(f, 2)}`
+    : "Укажите объём ковша для расчёта";
+  $("#bucket-counter").textContent = b.counter === null ? "—" : b.counter.toLocaleString("ru-RU");
+  $("#bucket-counter-t").textContent = b.counter_t ? `на ${tooltipDate.format(new Date(b.counter_t))}` : "";
+}
+
+["#bucket-volume", "#bucket-fill"].forEach((sel) => $(sel).addEventListener("input", () => {
+  const msg = $("#bucket-msg");
+  msg.textContent = state.me && state.me.is_superuser ? "Не сохранено" : "";
+  msg.className = "form-msg";
+  updateBucketKpi();
+}));
+
+$("#bucket-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("#bucket-msg");
+  const { v, f } = bucketParams();
+  msg.className = "form-msg";
+  if (!v || v > 50 || !f || f > 2) {
+    msg.textContent = "Объём — от 0 до 50 м³, коэффициент — от 0 до 2";
+    msg.classList.add("error");
+    return;
+  }
+  try {
+    await api(`/api/devices/${state.device}/bucket`, { method: "PUT", body: JSON.stringify({ volume_m3: v, fill_factor: f }) });
+    if (bucketData) { bucketData.volume_m3 = v; bucketData.fill_factor = f; }
+    msg.textContent = "Сохранено";
+    msg.classList.add("ok");
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.classList.add("error");
+  }
+});
 
 // ---------------------------------------------------------------- 4. карта
 const SPEED_BINS = [
@@ -341,6 +427,7 @@ async function init() {
   state.me = await api("/api/me");
   $("#whoami").textContent = state.me.username;
   $("#btn-users").hidden = !state.me.is_superuser;
+  $("#bucket-save").hidden = !state.me.is_superuser;
 
   const devices = await api("/api/devices");
   const sel = $("#device");

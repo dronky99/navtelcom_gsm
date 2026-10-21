@@ -172,6 +172,17 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 }
 .card.is-empty .chart, .card.is-empty .chart-pair { display: none; }
 
+/* ---------- ковш ---------- */
+.bucket-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.bucket-form label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.bucket-form input { width: 130px; color: var(--text); }
+.form-msg { font-size: 12px; color: var(--muted); min-height: 1em; align-self: center; }
+.form-msg.error { color: var(--danger); }
+.form-msg.ok { color: var(--ok); }
+.bucket-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0; }
+.bucket-kpis .kpi { background: var(--bg); }
+.kpi-note { color: var(--muted); font-size: 12px; }
+
 /* ---------- состояние датчика ---------- */
 .sensor-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 0 0 10px; font-size: 13px; }
 .state-label { color: var(--muted); }
